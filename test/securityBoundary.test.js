@@ -44,3 +44,26 @@ test('password change increments token version and disconnects existing sockets'
   assert.equal(update.mock.calls[0].arguments[0].password, oldHash)
   assert.equal(disconnected, true)
 })
+
+test('optional session check treats missing or expired credentials as signed out', async () => {
+  const { optionalAuth } = require('../middleware/auth')
+  process.env.JWT_SECRET = 'test-secret'
+  for (const token of ['', 'invalid', jwt.sign({ sub: '123' }, process.env.JWT_SECRET, { expiresIn: -1 })]) {
+    const req = { headers: { authorization: token ? `Bearer ${token}` : '' } }
+    let passed = false
+    await optionalAuth(req, response(), () => { passed = true })
+    assert.equal(passed, true)
+    assert.equal(req.user, undefined)
+  }
+})
+
+test('optional session check forwards database errors instead of hiding them', async (t) => {
+  const { optionalAuth } = require('../middleware/auth')
+  const User = require('../models/User')
+  const failure = new Error('database unavailable')
+  t.mock.method(User, 'findById', () => ({ populate: async () => { throw failure } }))
+  const token = jwt.sign({ sub: '507f1f77bcf86cd799439011' }, process.env.JWT_SECRET, { expiresIn: '1m' })
+  let reported
+  await optionalAuth({ headers: { authorization: `Bearer ${token}` } }, response(), (error) => { reported = error })
+  assert.equal(reported, failure)
+})

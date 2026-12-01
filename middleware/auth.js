@@ -1,18 +1,26 @@
 const { readAuthCookie } = require('../utils/authCookie')
 const jwt = require('jsonwebtoken')
+const mongoose = require('mongoose')
 const User = require('../models/User')
 
-async function requireAuth(req, res, next) {
+function authMiddleware(optional = false) {
+  return async function authenticate(req, res, next) {
   try {
     const [scheme, bearer] = (req.headers.authorization || '').split(' ')
     const token = readAuthCookie(req.headers.cookie) || (scheme === 'Bearer' ? bearer : null)
     if (!token) {
+      if (optional) return next()
       return res.status(401).json({ message: 'Tizimga kirish talab qilinadi.' })
     }
 
     const payload = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] })
+    if (typeof payload.sub !== 'string' || !mongoose.isValidObjectId(payload.sub)) {
+      if (optional) return next()
+      return res.status(401).json({ message: 'Sessiya yaroqsiz yoki muddati tugagan.' })
+    }
     const user = await User.findById(payload.sub).populate('group', 'name')
     if (!user || !user.isActive || (payload.ver || 0) !== (user.tokenVersion || 0)) {
+      if (optional) return next()
       return res.status(401).json({ message: 'Hisob faol emas yoki topilmadi.' })
     }
 
@@ -20,11 +28,16 @@ async function requireAuth(req, res, next) {
     next()
   } catch (error) {
     if (error.name === 'JsonWebTokenError' || error.name === 'TokenExpiredError') {
+      if (optional) return next()
       return res.status(401).json({ message: 'Sessiya yaroqsiz yoki muddati tugagan.' })
     }
     next(error)
   }
+  }
 }
+
+const requireAuth = authMiddleware()
+const optionalAuth = authMiddleware(true)
 
 function allowRoles(...roles) {
   return (req, res, next) => {
@@ -35,4 +48,4 @@ function allowRoles(...roles) {
   }
 }
 
-module.exports = { requireAuth, allowRoles }
+module.exports = { requireAuth, optionalAuth, allowRoles }

@@ -99,8 +99,8 @@ async function addGroupSubjects(req, res) {
   if (!Array.isArray(ids) || !ids.length || ids.length > 100 || ids.some((id) => !mongoose.isValidObjectId(id))) return res.status(400).json({ message: 'Bir yoki bir nechta fanni tanlang.' })
   const uniqueIds = [...new Set(ids.map(String))]
   const subjects = await Subject.find({ _id: { $in: uniqueIds } }).select('_id course semester direction educationForm groups')
-  if (subjects.length !== uniqueIds.length || subjects.some((subject) => subject.course !== group.year || subject.semester !== 1 || (subject.direction && String(subject.direction) !== String(group.direction)) || subject.educationForm !== group.educationForm)) {
-    return res.status(400).json({ message: 'Faqat guruh kursi, yo‘nalishi va ta’lim shakliga mos 1-semestr fanlarini tanlang.' })
+  if (subjects.length !== uniqueIds.length || subjects.some((subject) => subject.course !== group.year || (subject.direction && String(subject.direction) !== String(group.direction)) || subject.educationForm !== group.educationForm)) {
+    return res.status(400).json({ message: 'Faqat guruh kursi, yo‘nalishi va ta’lim shakliga mos fanlarni tanlang. Ikkala semestr fanlarini ham biriktirish mumkin.' })
   }
   if (subjects.some((subject) => subject.groups.length >= 100 && !subject.groups.some((id) => String(id) === String(group._id)))) return res.status(400).json({ message: 'Tanlangan fanlardan biriga 100 ta guruh biriktirilgan.' })
   await Subject.updateMany({ _id: { $in: uniqueIds } }, { $addToSet: { groups: group._id } })

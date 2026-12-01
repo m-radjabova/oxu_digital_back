@@ -167,7 +167,7 @@ async function createUser(req, res) {
   if (
     typeof name !== 'string' || !name.trim() ||
     typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ||
-    typeof password !== 'string' || password.length < 8 ||
+    typeof password !== 'string' || password.length < 8 || Buffer.byteLength(password, 'utf8') > 72 ||
     !MANAGED_ROLES.includes(role)
   ) {
     return res.status(400).json({
@@ -234,7 +234,7 @@ async function updateUser(req, res) {
     !trimmedName || trimmedName.length > 100 ||
     !EMAIL_PATTERN.test(normalizedEmail) ||
     !MANAGED_ROLES.includes(role) ||
-    (hasNewPassword && password.length < 8)
+    (hasNewPassword && (password.length < 8 || Buffer.byteLength(password, 'utf8') > 72))
   ) {
     return res.status(400).json({
       message: 'Ism, to‘g‘ri email va teacher/student rolini kiriting. Yangi parol kiritilsa kamida 8 belgidan iborat bo‘lsin.',
@@ -291,9 +291,12 @@ async function updateUser(req, res) {
   user.group = group ? group._id : null
   user.subjects = role !== 'student' ? (subjects || user.subjects || []) : []
   user.directions = role !== 'student' ? (directions || user.directions || []) : []
-  if (hasNewPassword) user.password = await bcrypt.hash(password, 12)
+  if (hasNewPassword) {
+    user.password = await bcrypt.hash(password, 12)
+    user.tokenVersion = (user.tokenVersion || 0) + 1
+  }
   await user.save()
-  if (previousRole !== user.role || previousGroupId !== (user.group?.toString() || '')) {
+  if (hasNewPassword || previousRole !== user.role || previousGroupId !== (user.group?.toString() || '')) {
     disconnectRealtimeUser(req, user._id)
   }
   await user.populate('group', 'name')

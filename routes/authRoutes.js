@@ -3,7 +3,7 @@ const rateLimit = require('express-rate-limit')
 const asyncHandler = require('../middleware/asyncHandler')
 const { requireAuth } = require('../middleware/auth')
 const { requestPasswordReset, resetPassword } = require('../controllers/passwordResetController')
-const { login, telegramWebAppLogin, changePassword, me } = require('../controllers/authController')
+const { login, telegramWebAppLogin, changePassword, me, logout } = require('../controllers/authController')
 
 const router = express.Router()
 const loginLimiter = rateLimit({
@@ -20,6 +20,7 @@ router.post('/forgot-password', resetLimiter, asyncHandler(requestPasswordReset)
 router.post('/reset-password', resetLimiter, asyncHandler(resetPassword))
 router.post('/login', loginLimiter, asyncHandler(login))
 router.post('/telegram-webapp', loginLimiter, asyncHandler(telegramWebAppLogin))
+router.post('/logout', logout)
 router.patch('/password', requireAuth, asyncHandler(changePassword))
 router.get('/me', requireAuth, asyncHandler(me))
 

@@ -1,3 +1,4 @@
+const { readAuthCookie } = require('../utils/authCookie')
 const jwt = require('jsonwebtoken')
 const { Server } = require('socket.io')
 const User = require('../models/User')
@@ -10,6 +11,7 @@ function createRealtimeServer(server, allowedOrigins) {
         callback(null, isAllowedOrigin(origin))
       },
       methods: ['GET', 'POST'],
+      credentials: true,
     },
     allowRequest(request, callback) {
       callback(null, isAllowedOrigin(request.headers.origin))
@@ -18,12 +20,12 @@ function createRealtimeServer(server, allowedOrigins) {
 
   io.use(async (socket, next) => {
     try {
-      const token = socket.handshake.auth?.token
+      const token = readAuthCookie(socket.handshake.headers.cookie) || socket.handshake.auth?.token
       if (typeof token !== 'string' || !token) {
         return next(new Error('Authentication required.'))
       }
 
-      const payload = jwt.verify(token, process.env.JWT_SECRET)
+      const payload = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] })
       if (typeof payload.sub !== 'string') {
         return next(new Error('Authentication failed.'))
       }

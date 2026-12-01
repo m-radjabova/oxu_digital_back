@@ -1,3 +1,4 @@
+const { COOKIE_NAME, cookieOptions } = require('../utils/authCookie')
 const bcrypt = require('bcryptjs')
 const jwt = require('jsonwebtoken')
 const User = require('../models/User')
@@ -35,7 +36,8 @@ async function login(req, res) {
     return res.status(401).json({ message: 'Email yoki parol noto‘g‘ri.' })
   }
 
-  res.json({ token: signAccessToken(user), user: publicUser(user) })
+  res.cookie(COOKIE_NAME, signAccessToken(user), cookieOptions(body.remember !== false))
+  res.json({ user: publicUser(user) })
 }
 
 function signAccessToken(user) {
@@ -59,8 +61,8 @@ async function telegramWebAppLogin(req, res) {
     return res.status(403).json({ message: 'Avval OXU profilingizdan Telegram botni ulang.' })
   }
 
+  res.cookie(COOKIE_NAME, signAccessToken(user), cookieOptions())
   res.json({
-    token: signAccessToken(user),
     user: publicUser(user),
     telegramUserId: String(telegramUser.id),
   })
@@ -71,7 +73,7 @@ async function changePassword(req, res) {
   const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : ''
   const newPassword = typeof body.newPassword === 'string' ? body.newPassword : ''
 
-  if (!currentPassword || newPassword.length < 8) {
+  if (!currentPassword || newPassword.length < 8 || Buffer.byteLength(newPassword, 'utf8') > 72) {
     return res.status(400).json({ message: 'Joriy parolni kiriting va yangi parol kamida 8 belgidan iborat bo‘lsin.' })
   }
 
@@ -86,13 +88,21 @@ async function changePassword(req, res) {
     return res.status(400).json({ message: 'Yangi parol joriy paroldan farq qilishi kerak.' })
   }
 
-  user.password = await bcrypt.hash(newPassword, 12)
-  await user.save()
-  res.json({ message: 'Parol muvaffaqiyatli yangilandi.' })
+  const passwordHash = await bcrypt.hash(newPassword, 12)
+  const updated = await User.findOneAndUpdate({ _id: user._id, password: user.password, isActive: true }, { $set: { password: passwordHash }, $inc: { tokenVersion: 1 } }, { new: true })
+  if (!updated) return res.status(409).json({ message: 'Hisob o‘zgargan. Qayta urinib ko‘ring.' })
+  req.app.locals.io?.in(`user:${user._id}`).disconnectSockets(true)
+  res.clearCookie(COOKIE_NAME, cookieOptions(false))
+  res.json({ message: 'Parol muvaffaqiyatli yangilandi. Qayta kiring.' })
+}
+
+function logout(_req, res) {
+  res.clearCookie(COOKIE_NAME, cookieOptions(false))
+  res.status(204).end()
 }
 
 function me(req, res) {
   res.json(publicUser(req.user))
 }
 
-module.exports = { login, telegramWebAppLogin, changePassword, me, publicUser }
+module.exports = { login, telegramWebAppLogin, changePassword, me, logout, publicUser }

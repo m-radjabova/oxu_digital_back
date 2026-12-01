@@ -21,7 +21,7 @@ const subjectSchema = new mongoose.Schema(
       independent: { type: Number, min: 0, default: 0 },
     },
     credits: { type: Number, min: 0, max: 60, default: 0 },
-    // Bir fan bir vaqtning o'zida bir nechta guruhga tegishli bo'lishi mumkin.
+    // Ko‘pga-ko‘p bog‘lanish: fan bir nechta guruhga, guruh esa bir nechta fanga biriktiriladi.
     groups: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Group' }],
   },
   {

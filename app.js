@@ -27,8 +27,7 @@ const apiLimiter = rateLimit({
   message: { message: 'So‘rovlar soni juda ko‘p. Birozdan keyin qayta urinib ko‘ring.' },
 })
 const allowedOrigins = [
-  'http://localhost:5173',
-  'http://127.0.0.1:5173',
+  ...(process.env.NODE_ENV === 'production' ? [] : ['http://localhost:5173', 'http://127.0.0.1:5173']),
   ...(process.env.FRONTEND_URL || '')
   .split(',')
   .map((origin) => origin.trim())
@@ -41,11 +40,13 @@ app.use(cors({
   origin(origin, callback) {
     callback(null, !origin || allowedOrigins.includes(origin))
   },
+  credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization'],
   optionsSuccessStatus: 204,
   maxAge: 86400,
 }))
+app.use(require('./middleware/csrfOrigin')(allowedOrigins))
 app.use((req, res, next) => (req.path === '/articles' && req.method === 'POST') || (req.path.startsWith('/open-lessons/') && req.path.endsWith('/report') && req.method === 'POST') ? next() : express.json({ limit: '20kb' })(req, res, next))
 
 app.get('/health', (_req, res) => {

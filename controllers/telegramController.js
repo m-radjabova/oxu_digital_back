@@ -13,7 +13,7 @@ function getTelegramStatus(req, res) {
     linked: Boolean(req.user.telegramId),
     botUrl: username ? `https://t.me/${username}` : null,
     lessonReminder: {
-      enabled: Boolean(req.user.telegramId && req.user.role === 'teacher' && req.app.locals.telegramLessonRemindersRunning),
+      enabled: Boolean(req.user.telegramId && ['teacher', 'department_head'].includes(req.user.role) && req.app.locals.telegramLessonRemindersRunning),
       minutesBefore: LESSON_REMINDER_MINUTES,
       timeZone: REMINDER_TIME_ZONE,
     },

@@ -7,8 +7,8 @@ const { myWorkload, exportMyWorkload } = require('../controllers/teacherWorkload
 
 const router = express.Router()
 router.use(requireAuth)
-router.get('/my-workload', allowRoles('teacher'), asyncHandler(myWorkload))
-router.get('/my-workload/export', allowRoles('teacher'), asyncHandler(exportMyWorkload))
+router.get('/my-workload', allowRoles('teacher', 'department_head'), asyncHandler(myWorkload))
+router.get('/my-workload/export', allowRoles('teacher', 'department_head'), asyncHandler(exportMyWorkload))
 router.get('/', asyncHandler(listLessons))
 router.post('/', allowRoles('admin'), asyncHandler(createLesson))
 router.put('/:id', allowRoles('admin'), (req, res, next) => {

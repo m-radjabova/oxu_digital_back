@@ -12,8 +12,9 @@ const userSchema = new mongoose.Schema(
       maxlength: 160,
     },
     password: { type: String, required: true, select: false },
-    role: { type: String, enum: ['admin', 'teacher', 'student'], required: true },
+    role: { type: String, enum: ['admin', 'teacher', 'student', 'department_head'], required: true },
     telegramId: { type: String, unique: true, sparse: true, default: undefined },
+    managedDepartment: { type: mongoose.Schema.Types.ObjectId, ref: 'Department', default: null },
     group: { type: mongoose.Schema.Types.ObjectId, ref: 'Group', default: null },
     // O‘qituvchiga hisob yaratishda biriktirilgan fanlar (bir nechta bo‘lishi mumkin).
     subjects: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Subject' }],

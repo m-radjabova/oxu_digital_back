@@ -81,7 +81,7 @@ function createLessonReminderRunner({
           .populate({
             path: 'teacher',
             select: 'name telegramId role isActive',
-            match: { role: 'teacher', isActive: true, telegramId: { $exists: true, $nin: [null, ''] } },
+            match: { role: { $in: ['teacher', 'department_head'] }, isActive: true, telegramId: { $exists: true, $nin: [null, ''] } },
           })
           .populate('subject', 'name')
           .populate('groups', 'name')

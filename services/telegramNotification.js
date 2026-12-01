@@ -1,5 +1,6 @@
 const { Markup } = require('telegraf')
 const User = require('../models/User')
+const { webAppButton } = require('./telegramWebApp')
 
 const LESSON_REMINDER_MINUTES = 10
 
@@ -112,7 +113,23 @@ function formatCreatedMessage(lesson, teacherName) {
   ].join('\n')
 }
 
-function formatUpdatedMessage(lesson, teacherName) {
+function formatLessonChanges(before, after) {
+  const summary = (lesson) => ({
+    'Fan': lesson.subject?.name || 'Noma’lum fan',
+    'Guruh': formatGroupNames(lesson),
+    'Dars turi': formatLessonType(lesson.type),
+    'Sana': formatLessonDate(lesson.weekStart, lesson.dayOfWeek),
+    'Vaqt': `${lesson.period}-para (${PERIOD_TIMES[lesson.period] || 'Vaqt ko‘rsatilmagan'})`,
+    'Xona': String(lesson.room || '').trim() || 'Ko‘rsatilmagan',
+  })
+  const oldValues = summary(before)
+  const newValues = summary(after)
+  const changes = Object.keys(oldValues).filter((key) => oldValues[key] !== newValues[key])
+  if (!changes.length) return []
+  return ['<b>O‘zgargan ma’lumotlar:</b>', ...changes.map((key) => `• ${key}: ${escapeHtml(oldValues[key])} → <b>${escapeHtml(newValues[key])}</b>`), '']
+}
+
+function formatUpdatedMessage(lesson, teacherName, oldLesson) {
   const dayName = DAY_NAMES[lesson.dayOfWeek] || `${lesson.dayOfWeek}-kun`
   const dateStr = formatLessonDate(lesson.weekStart, lesson.dayOfWeek)
   const fullDate = dateStr ? `${dayName} (${dateStr})` : dayName
@@ -140,6 +157,7 @@ function formatUpdatedMessage(lesson, teacherName) {
     `🚪 <b>Auditoriya:</b> ${room}`,
     `🗓 <b>Hafta:</b> ${lesson.weekStart} haftasi`,
     '',
+    ...(oldLesson ? formatLessonChanges(oldLesson, lesson) : []),
     '<i>Iltimos, yangilangan dars jadvalingiz bilan tanishib chiqing.</i>',
   ].join('\n')
 }
@@ -201,7 +219,7 @@ function formatReminderMessage(lesson, minutesBefore = LESSON_REMINDER_MINUTES) 
 
 async function notifyTeacherLessonReminder({ lesson, minutesBefore = LESSON_REMINDER_MINUTES, signal }) {
   const teacher = lesson?.teacher
-  if (!teacher || teacher.role !== 'teacher' || teacher.isActive !== true || !teacher.telegramId) {
+  if (!teacher || !['teacher', 'department_head'].includes(teacher.role) || teacher.isActive !== true || !teacher.telegramId) {
     return false
   }
   return sendToTeacher(teacher, formatReminderMessage(lesson, minutesBefore), getLessonKeyboard(), signal)
@@ -211,15 +229,8 @@ function getLessonKeyboard() {
   const buttons = [
     [Markup.button.callback('📅 Dars jadvalini ko‘rish', 'schedule:0')],
   ]
-  const webAppUrl = process.env.TELEGRAM_WEB_APP_URL
-  if (webAppUrl) {
-    try {
-      const base = new URL(webAppUrl)
-      if (base.protocol === 'https:') {
-        buttons.unshift([Markup.button.webApp('🌐 Jadvalni ochish (Web App)', `${base.origin}/teacher`)])
-      }
-    } catch {}
-  }
+  const button = webAppButton('🌐 Jadvalni ochish', '/teacher/schedule')
+  if (button) buttons.unshift([button])
   return Markup.inlineKeyboard(buttons)
 }
 
@@ -278,10 +289,35 @@ async function notifyTeacherLesson({ lesson, action = 'created', oldLesson = nul
   }
 
   const message = action === 'updated'
-    ? formatUpdatedMessage(lesson)
+    ? formatUpdatedMessage(lesson, undefined, oldLesson)
     : formatCreatedMessage(lesson)
 
   return sendToTeacher(lesson.teacher, message, getLessonKeyboard())
+}
+
+async function notifyTeacherResearchReview(document) {
+  if (!document?.teacher || !['approved', 'rejected'].includes(document.status)) return false
+  const approved = document.status === 'approved'
+  const message = [approved ? '✅ <b>Ilmiy hujjat tasdiqlandi</b>' : '❌ <b>Ilmiy hujjat rad etildi</b>', '', `📄 Hujjat: <b>${escapeHtml(document.documentName)}</b>`, approved ? 'Hujjatingiz reyting qoidalari bo‘yicha hisoblanadi.' : `Sabab: ${escapeHtml(document.reviewNote || 'Ko‘rsatilmagan')}`, '', 'Tafsilotlarni ilmiy hujjatlar bo‘limida ko‘ring.'].join('\n')
+  const button = webAppButton('📄 Ilmiy hujjatlarim', '/teacher/research-rating')
+  return sendToTeacher(document.teacher, message, button ? Markup.inlineKeyboard([[button]]) : null)
+}
+
+async function notifyOpenLessonDecision(item, { action, reportStage }) {
+  if (!item?.teacher) return false
+  const title = reportStage
+    ? (action === 'approve' ? '✅ <b>Dars bayonnomasi tasdiqlandi</b>' : '❌ <b>Dars bayonnomasi qaytarildi</b>')
+    : (action === 'approve' ? '✅ <b>Dars o‘tkazishga ruxsat berildi</b>' : '❌ <b>Dars e’loni rad etildi</b>')
+  const kinds = { open: 'Ochiq dars', offsite: 'Sayyor dars', binary: 'Binar dars' }
+  const message = [title, '', `📚 Fan: <b>${escapeHtml(item.subject || 'Dars')}</b>`, `📌 Turi: ${escapeHtml(kinds[item.kind] || 'Dars')}`, `📅 Sana: ${escapeHtml(item.date || '—')} · ${escapeHtml(String(item.period || '—'))}-para`, `👥 Guruh: ${escapeHtml((item.groups || []).join(', ') || '—')}`, `📍 Manzil: ${escapeHtml(item.location || '—')}`, ...(item.decisionNote ? [`💬 Izoh: ${escapeHtml(item.decisionNote)}`] : []), '', reportStage && action === 'reject' ? 'Bayonnomani tuzatib qayta yuborishingiz mumkin.' : !reportStage && action === 'approve' ? 'Darsdan so‘ng davomat va bayonnomani yuboring.' : 'Tafsilotlarni shaxsiy kabinetda ko‘ring.'].join('\n')
+  const button = webAppButton('📚 E’lonlarim', '/teacher/open-lessons')
+  return sendToTeacher(item.teacher, message, button ? Markup.inlineKeyboard([[button]]) : null)
+}
+
+async function notifyTeacherFeedback({ teacher, departmentName, message }) {
+  const text = ['💬 <b>Kafedradan yangi izoh</b>', '', `Kafedra: <b>${escapeHtml(departmentName)}</b>`, '', escapeHtml(message), '', 'Izohni teacher panelida ham ko‘rishingiz mumkin.'].join('\n')
+  const button = webAppButton('🌐 Teacher panelini ochish', '/teacher/dashboard')
+  return sendToTeacher(teacher, text, button ? Markup.inlineKeyboard([[button]]) : null)
 }
 
 module.exports = {
@@ -298,6 +334,9 @@ module.exports = {
   LESSON_REMINDER_MINUTES,
   getLessonKeyboard,
   notifyTeacherLesson,
+  notifyTeacherResearchReview,
+  notifyOpenLessonDecision,
+  notifyTeacherFeedback,
   sendToTeacher,
   PERIOD_TIMES,
   DAY_NAMES,

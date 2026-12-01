@@ -12,7 +12,7 @@ Node.js, Express va MongoDB Atlas asosidagi admin, o‘qituvchi va talaba panell
 
 Realtime ulanish JWT orqali tasdiqlanadi. Dars jadvali o‘zgarganda tegishli admin, o‘qituvchi va guruh talabalari; davomat saqlanganda tegishli o‘qituvchi va talabalar; band vaqt o‘zgarganda o‘qituvchi va adminlar; xona/binolar o‘zgarganda adminlar xabardor qilinadi. Socket xabarlari faqat qaysi ma’lumotni yangilash signalini beradi — mijoz ma’lumotni mavjud, ruxsat tekshiradigan API’dan qayta oladi. Ulanish tiklanganda ochiq ma’lumotlar qayta yuklanadi. Bir nechta backend nusxasi bilan deploy qilinganda Socket.IO Redis adapterini sozlash kerak; odatiy bitta backend jarayonida qo‘shimcha xizmat talab qilinmaydi.
 
-Telegram’ga ulash uchun saytga kiring, **Profil → Telegram botga ulash** havolasini oching va botda `/start` ni tasdiqlang. Havola bir martalik va 15 daqiqadan so‘ng eskiradi. Botdagi `/menu` menyusi rolga mos jadval, band vaqt va davomat amallarini ko‘rsatadi; **OXU Web App** tugmasi mavjud saytni Telegram ichida ochadi. Telegram Web App production URL’i HTTPS domen bo‘lishi kerak.
+Telegram’ga ulash uchun saytga kiring, **Profil → Telegram botga ulash** havolasini oching va botda `/start` ni tasdiqlang. Havola bir martalik va 15 daqiqadan so‘ng eskiradi. Botdagi `/menu` menyusi rolga mos jadval, band vaqt va davomat amallarini ko‘rsatadi; **OXU Web App** tugmasi mavjud saytni Telegram ichida ochadi. Telegram Web App production URL’i HTTPS domen bo‘lishi kerak. O‘qituvchining davomat tugmasi Web App jadvalini ochadi; eslatmadagi tugma tegishli dars davomatiga olib boradi. Dars o‘zgarishi, ilmiy hujjat tasdiqlanishi yoki rad etilishi va kafedra izohi bo‘yicha ulangan o‘qituvchiga xabar yuboriladi. Telegram xabarlari server ishlaganda yuboriladi; jadval va hujjat holati saytda saqlanadi.
 
 Boshlang‘ich admin faqat `ADMIN_EMAIL` va `ADMIN_PASSWORD` ikkalasi ko‘rsatilganida yaratiladi. O‘qituvchi va talabalar akkauntlari admin panelidan qo‘shiladi; parollar bcrypt bilan xeshlanadi va qayta ko‘rsatilmaydi.
 
@@ -31,6 +31,10 @@ Backend `.env` faylidagi `FRONTEND_URL` tiklash havolasining boshlang‘ich manz
 ## Demo ma’lumotlari
 
 `.env` fayliga kamida 8 belgidan iborat `SEED_PASSWORD` kiriting, keyin `npm run seed` buyrug‘ini ishga tushiring. Seed “Ijtimoiy fanlar va texnika fakulteti”, ikki kafedra va uchta yo‘nalish, 10 ta `DEMO-G01`–`DEMO-G10` guruhi, har guruhga 5 talaba, 10 ta fan, 10 ta o‘qituvchi va 6 hafta uchun (joriy haftadan 2 hafta oldin va 3 hafta keyin) demo darslar qo‘shadi. Shuningdek, `4-bino` va `1-bino` hamda auditoriya, laboratoriya va ma’ruza zallari yaratiladi; mavjud demo darslar bo‘sh xonalarga bog‘lanadi. Guruhlar yo‘nalishlarga, o‘qituvchilar esa tegishli yo‘nalishlar va fanlarga biriktiriladi. Demo loginlar `@gmail.com` bilan tugaydi. Parollar bcrypt bilan xeshlanadi; ularni DB’dan asl holida ko‘rib bo‘lmaydi.
+
+Bitta kafedra mudiri hisobini yaratish uchun `npm run seed:department-head` ishlating. Buyruq o‘qituvchilar biriktirilgan faol kafedrani tanlaydi va tasodifiy parolni faqat yaratilgan paytda ko‘rsatadi. Hisob mavjud bo‘lsa, unga tegmaydi va parolni o‘zgartirmaydi.
+
+Demo o‘qituvchilarga admin tekshirishi uchun ikkitadan namunaviy maqola qo‘shish: `npm run seed:articles`. Har bir hujjat PDF bilan va kutilayotgan holatda yaratiladi; qayta ishga tushirish mavjud hujjatlarni o‘zgartirmaydi.
 
 Demo ma’lumotlarini qayta yaratish uchun `.env`-dagi `SEED_PASSWORD`-ni ishlatib `npm run seed:reset` buyrug‘idan foydalaning. Bu faqat demo guruhlar, demo akkauntlar va ularga tegishli darslarni tozalaydi; fakultet, kafedra, yo‘nalishlar, adminlar, boshqa foydalanuvchilar va fanlarni o‘chirmaydi. Gmail email manzili oldindan demo bo‘lmagan akkauntga tegishli bo‘lsa, seed xavfsizlik uchun to‘xtaydi.
 

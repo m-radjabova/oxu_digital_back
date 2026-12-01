@@ -12,14 +12,14 @@ const {
 const router = express.Router()
 router.use(requireAuth)
 router.get('/me', allowRoles('student'), asyncHandler(getMyAttendance))
-router.get('/', allowRoles('teacher'), asyncHandler(listAttendanceStatuses))
-router.get('/lessons/:lessonId', allowRoles('teacher'), (req, res, next) => {
+router.get('/', allowRoles('teacher', 'department_head'), asyncHandler(listAttendanceStatuses))
+router.get('/lessons/:lessonId', allowRoles('teacher', 'department_head'), (req, res, next) => {
   if (!mongoose.isValidObjectId(req.params.lessonId)) {
     return res.status(400).json({ message: 'Dars identifikatori noto‘g‘ri.' })
   }
   next()
 }, asyncHandler(getLessonAttendance))
-router.post('/lessons/:lessonId', allowRoles('teacher'), (req, res, next) => {
+router.post('/lessons/:lessonId', allowRoles('teacher', 'department_head'), (req, res, next) => {
   if (!mongoose.isValidObjectId(req.params.lessonId)) {
     return res.status(400).json({ message: 'Dars identifikatori noto‘g‘ri.' })
   }

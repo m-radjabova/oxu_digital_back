@@ -21,7 +21,7 @@ function publicAvailability(slot) {
 async function listTeacherAvailability(req, res) {
   const filter = {}
 
-  if (req.user.role === 'teacher') {
+  if (['teacher', 'department_head'].includes(req.user.role)) {
     filter.teacher = req.user._id
   } else if (req.query.teacherIds !== undefined) {
     const teacherIds = typeof req.query.teacherIds === 'string'

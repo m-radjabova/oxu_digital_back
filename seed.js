@@ -1,14 +1,18 @@
 const path = require('node:path')
+const { createHash, randomBytes } = require('node:crypto')
+const { PDFDocument, StandardFonts } = require('pdf-lib')
 require('dotenv').config({ path: path.resolve(__dirname, '.env') })
 
 const bcrypt = require('bcryptjs')
 const mongoose = require('mongoose')
+const Article = require('./models/Article')
 const Building = require('./models/Building')
 const Department = require('./models/Department')
 const Direction = require('./models/Direction')
 const Faculty = require('./models/Faculty')
 const Group = require('./models/Group')
 const Lesson = require('./models/Lesson')
+const OpenLesson = require('./models/OpenLesson')
 const Room = require('./models/Room')
 const Subject = require('./models/Subject')
 const User = require('./models/User')
@@ -16,6 +20,7 @@ const { buildDemoAssignments } = require('./utils/demoSchedule')
 const { buildDemoAccountSpecs, buildDemoLessonCleanupFilter } = require('./utils/demoSeed')
 const { ensureLessonWeeks } = require('./utils/lessonWeeks')
 const { addDays } = require('./utils/week')
+const { attendanceWindow } = require('./utils/attendanceWindow')
 const { formatRoomName, normalizeRoomKey } = require('./utils/room')
 
 const TEACHERS = [
@@ -162,6 +167,43 @@ async function attachDemoRooms(existingLessons, groups, rooms) {
     }
   }
   return assignments.length
+}
+
+async function seedDemoOpenLessons(teachers, groups, currentWeekStart) {
+  const teacherIds = teachers.map((teacher) => teacher._id)
+  const groupIds = groups.map((group) => group._id)
+  const lessons = await Lesson.find({ teacher: { $in: teacherIds }, groups: { $in: groupIds }, weekStart: { $gte: addDays(currentWeekStart, -14), $lte: addDays(currentWeekStart, 14) } })
+    .populate('subject', 'name').populate({ path: 'groups', select: 'name direction', populate: { path: 'direction', populate: { path: 'department', populate: { path: 'faculty' } } } }).sort({ weekStart: 1, dayOfWeek: 1, period: 1 }).lean()
+  const pdfDoc = await PDFDocument.create()
+  pdfDoc.addPage().drawText('DEMO LESSON REPORT - SAMPLE ONLY', { x: 50, y: 780, size: 16 })
+  const pdf = Buffer.from(await pdfDoc.save())
+  const slots = new Map()
+  const now = new Date()
+  const existingDemo = await OpenLesson.find({ teacher: { $in: teacherIds }, documentName: /^\[DEMO\]/, date: { $gte: addDays(currentWeekStart, -14), $lte: addDays(currentWeekStart, 20) } }).select('teacher startsAt').lean()
+  for (const item of existingDemo) {
+    const key = `${item.teacher}:${item.startsAt < now ? 'past' : 'future'}`
+    slots.set(key, (slots.get(key) || 0) + 1)
+  }
+  let created = 0
+  for (const lesson of lessons) {
+    if (!lesson.subject || !lesson.groups.length) continue
+    const date = addDays(lesson.weekStart, lesson.dayOfWeek - 1)
+    const window = attendanceWindow(date, lesson.period)
+    if (!window) continue
+    const past = window.startsAt < now
+    const key = `${lesson.teacher}:${past ? 'past' : 'future'}`
+    const index = slots.get(key) || 0
+    if (index >= (past ? 3 : 2)) continue
+    // Existing records always belong to their creator, so never overwrite them.
+    if (await OpenLesson.exists({ lesson: lesson._id })) continue
+    const status = past ? ['permitted', 'report_review', 'approved'][index] : ['pending', 'rejected'][index]
+    const kind = ['open', 'offsite', 'binary'][(index + parseInt(String(lesson.teacher).slice(-2), 16)) % 3]
+    const department = lesson.groups[0].direction?.department
+    const doc = { lesson: lesson._id, teacher: lesson.teacher, kind, documentName: `[DEMO] ${lesson.subject.name} darsi`, topic: `${lesson.subject.name}: amaliy mashg‘ulot va zamonaviy yondashuvlar`, location: kind === 'offsite' ? 'Demo hamkor tashkilot, Toshkent' : (lesson.room || 'Demo auditoriya'), studentCount: 5, onCampus: kind !== 'offsite', notes: 'Test uchun yaratilgan namuna ma’lumot.', subject: lesson.subject.name, department: department?.name || '', faculty: department?.faculty?.name || '', groups: lesson.groups.map(group => group.name), lessonType: lesson.type, date, period: lesson.period, startsAt: window.startsAt, status, decisionNote: status === 'rejected' ? 'Demo: ma’lumotlarni aniqlashtiring.' : '' }
+    if (['report_review', 'approved'].includes(status)) doc.report = { documentName: '[DEMO] Dars bayonnomasi', studentCount: 5, videoUrl: 'https://example.com/demo-lesson', pdf, submittedAt: now }
+    try { await OpenLesson.create(doc); created += 1; slots.set(key, index + 1) } catch (error) { if (error.code !== 11000) throw error }
+  }
+  return created
 }
 
 async function seedDatabase() {
@@ -321,12 +363,8 @@ async function seedDatabase() {
   ))
 
   const currentWeekStart = (await ensureLessonWeeks(Lesson)).weekStart
-  const existingLessons = await Lesson.find({
-    $or: [
-      { groups: { $in: groups.map((group) => group._id) } },
-      { teacher: { $in: teachers.map((teacher) => teacher._id) } },
-    ],
-  }).select('groups teacher subject type dayOfWeek period weekStart room roomId').lean()
+  // Xona bandligini hamma darslar bo‘yicha hisoblaymiz.
+  const existingLessons = await Lesson.find({}).select('groups teacher subject type dayOfWeek period weekStart room roomId').lean()
   const roomAssignments = await attachDemoRooms(existingLessons, groups, demoRooms)
   const demoDirectionByGroupId = new Map(
     groups.map((group) => [group._id.toString(), group.direction.toString()]),
@@ -355,7 +393,7 @@ async function seedDatabase() {
   if (reconciledTeachers.size) {
     await Promise.all([...reconciledTeachers].map((teacher) => teacher.save()))
   }
-  const weekStarts = [-2, -1, 0, 1, 2, 3].map((offset) => addDays(currentWeekStart, offset * 7))
+  const weekStarts = [-4, -3, -2, -1, 0, 1, 2, 3, 4, 5].map((offset) => addDays(currentWeekStart, offset * 7))
   const lessonAssignments = buildDemoAssignments({
     groups,
     teachers,
@@ -365,7 +403,9 @@ async function seedDatabase() {
     rooms: demoRooms,
   })
   if (lessonAssignments.length) await Lesson.insertMany(lessonAssignments, { ordered: true })
+  const openLessonCount = await seedDemoOpenLessons(teachers, groups, currentWeekStart)
 
+  console.log(`Ochiq darslar: ${openLessonCount} ta yangi demo e’lon qo‘shildi.`)
   console.log(`Tayyor: ${faculty.name}, ${departments.length} kafedra, ${demoDirections.length} yo‘nalish, ${groups.length} demo guruh, ${teachers.length} o‘qituvchi, ${students.length} talaba, ${subjects.length} fan.`)
   console.log(`${reconciledTeachers.size} demo o‘qituvchining yo‘nalish va fan biriktirishlari mavjud darslarga moslandi.`)
   console.log(`${DEMO_BUILDINGS.length} demo bino va ${demoRooms.length} demo xona ta’minlandi; ${roomAssignments} mavjud demo darsga xona biriktirildi.`)
@@ -378,11 +418,66 @@ async function seedDatabase() {
   console.log('Guruhlar: DEMO-G01 ... DEMO-G10')
 }
 
-const unknownArgs = process.argv.slice(2).filter((argument) => argument !== '--reset-demo')
+async function seedDepartmentHead() {
+  const uri = process.env.MONGODB_URI || process.env.DATABASE_URL
+  if (!uri) throw new Error('MONGODB_URI yoki DATABASE_URL talab qilinadi.')
+  await mongoose.connect(uri, { serverSelectionTimeoutMS: 15000 })
+  const email = 'kafedra.mudiri@demo.oxu.uz'
+  const existing = await User.findOne({ email }).select('role managedDepartment isActive')
+  if (existing) throw new Error(`Hisob ${email} allaqachon mavjud. Parol va mavjud ma’lumotlar o‘zgartirilmadi.`)
+  const teachers = await User.find({ role: 'teacher', isActive: true, 'directions.0': { $exists: true } }).select('directions').lean()
+  const directionIds = [...new Set(teachers.flatMap((teacher) => teacher.directions.map(String)))]
+  const directions = await Direction.find({ _id: { $in: directionIds }, isActive: true }).select('department').lean()
+  const departmentIds = [...new Set(directions.map((direction) => String(direction.department)))]
+  const department = await Department.findOne({ _id: { $in: departmentIds }, isActive: true }).sort({ name: 1 })
+    || await Department.findOne({ isActive: true }).sort({ name: 1 })
+  if (!department) throw new Error('Faol kafedra topilmadi. Avval kafedra yarating.')
+  const password = randomBytes(15).toString('base64url')
+  await User.create({ name: 'Kafedra mudiri', email, password: await bcrypt.hash(password, 12), role: 'department_head', managedDepartment: department._id, isActive: true })
+  console.log(`Kafedra: ${department.name}`)
+  console.log(`Login: ${email}`)
+  console.log(`Parol: ${password}`)
+}
+
+async function seedDemoArticles() {
+  const uri = process.env.MONGODB_URI || process.env.DATABASE_URL
+  if (!uri) throw new Error('MONGODB_URI yoki DATABASE_URL talab qilinadi.')
+  await mongoose.connect(uri, { serverSelectionTimeoutMS: 15000 })
+  const teachers = await User.find({ role: 'teacher', isActive: true, isDemoAccount: true }).select('name email directions').sort({ email: 1 }).lean()
+  if (!teachers.length) throw new Error('Faol demo o‘qituvchilar topilmadi.')
+  let created = 0
+  let existing = 0
+  const skipped = []
+  for (const teacher of teachers) {
+    const direction = await Direction.findOne({ _id: { $in: teacher.directions }, isActive: true }).populate({ path: 'department', match: { isActive: true } })
+    if (!direction?.department) { skipped.push(teacher.email); continue }
+    for (let index = 1; index <= 2; index++) {
+      const id = new mongoose.Types.ObjectId(createHash('sha256').update(`oxu-demo-article-v1:${teacher._id}:${index}`).digest('hex').slice(0, 24))
+      if (await Article.exists({ _id: id })) { existing++; continue }
+      const title = index === 1 ? 'Raqamli ta’limda interaktiv yondashuvlar' : 'Zamonaviy ta’lim metodlari va natijadorlik'
+      const pdf = await PDFDocument.create()
+      const page = pdf.addPage([595, 842])
+      const font = await pdf.embedFont(StandardFonts.Helvetica)
+      const safeName = teacher.name.replace(/[^\x20-\x7e]/g, '?')
+      const lines = ['DEMO ARTICLE - SAMPLE ONLY', `Author: ${safeName}`, index === 1 ? 'Interactive approaches in digital education' : 'Modern teaching methods and learning outcomes', 'This is a sample document for testing the OXU research workflow.', 'It is not a published article.']
+      lines.forEach((line, lineIndex) => page.drawText(line, { x: 48, y: 780 - lineIndex * 28, size: lineIndex === 0 ? 17 : 12, font }))
+      const article = new Article({ _id: id, kind: 'article', status: 'pending', teacher: teacher._id, documentName: `[DEMO ${index}] ${title}`, author: teacher.name, coauthors: '', authorCount: 1, topic: title, journal: 'Demo ilmiy jurnal, 1-son', publishedAt: new Date('2026-10-15T00:00:00.000Z'), department: direction.department._id, withStudent: false, articleType: 'Respublika jurnallarida', impactFactor: 0, scopus: false, url: '', issn: '0000-0000', pages: index === 1 ? '1-4' : '5-8', pageCount: 4, quarter: 4, pdf: Buffer.from(await pdf.save()) })
+      await article.save()
+      created++
+    }
+  }
+  console.log(`Demo o‘qituvchilar: ${teachers.length}; yangi maqola: ${created}; avval mavjud: ${existing}.`)
+  if (skipped.length) console.log(`Faol yo‘nalish yoki kafedra topilmagan hisoblar: ${skipped.join(', ')}`)
+}
+
+const unknownArgs = process.argv.slice(2).filter((argument) => !['--reset-demo', '--department-head-only', '--articles-only'].includes(argument))
 if (unknownArgs.length) {
   console.error(`Noma’lum argument: ${unknownArgs.join(' ')}`)
   process.exitCode = 1
-} else seedDatabase()
+} else if ([resetDemo, process.argv.includes('--department-head-only'), process.argv.includes('--articles-only')].filter(Boolean).length > 1) {
+  console.error('Bu ikki argumentni birgalikda ishlatib bo‘lmaydi.')
+  process.exitCode = 1
+} else (process.argv.includes('--department-head-only') ? seedDepartmentHead() : process.argv.includes('--articles-only') ? seedDemoArticles() : seedDatabase())
   .catch((error) => {
     console.error('Demo ma’lumotlarini kiritib bo‘lmadi:', error.message)
     process.exitCode = 1

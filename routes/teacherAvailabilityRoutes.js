@@ -10,9 +10,9 @@ const {
 
 const router = express.Router()
 router.use(requireAuth)
-router.get('/', allowRoles('admin', 'teacher'), asyncHandler(listTeacherAvailability))
-router.post('/', allowRoles('teacher'), asyncHandler(createTeacherAvailability))
-router.delete('/:id', allowRoles('teacher'), (req, res, next) => {
+router.get('/', allowRoles('admin', 'teacher', 'department_head'), asyncHandler(listTeacherAvailability))
+router.post('/', allowRoles('teacher', 'department_head'), asyncHandler(createTeacherAvailability))
+router.delete('/:id', allowRoles('teacher', 'department_head'), (req, res, next) => {
   if (!mongoose.isValidObjectId(req.params.id)) {
     return res.status(400).json({ message: 'Band vaqt identifikatori noto‘g‘ri.' })
   }

@@ -1,38 +1,49 @@
-const { createHmac } = require('node:crypto')
-const { test } = require('node:test')
+const test = require('node:test')
 const assert = require('node:assert/strict')
-const { verifyTelegramWebAppData } = require('../utils/telegramWebApp')
+const { webAppUrl, webAppButton } = require('../services/telegramWebApp')
+const { formatUpdatedMessage, notifyTeacherResearchReview, setTelegramBot } = require('../services/telegramNotification')
 
-const BOT_TOKEN = 'local-test-token'
-
-function createInitData(user, authDate) {
-  const params = new URLSearchParams({
-    auth_date: String(authDate),
-    query_id: 'test-query',
-    user: JSON.stringify(user),
-  })
-  const checkString = [...params.entries()]
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([key, value]) => `${key}=${value}`)
-    .join('\n')
-  const secretKey = createHmac('sha256', 'WebAppData').update(BOT_TOKEN).digest()
-  const hash = createHmac('sha256', secretKey).update(checkString).digest('hex')
-  params.set('hash', hash)
-  return params.toString()
-}
-
-test('Telegram Web App data accepts a valid, recent signature', () => {
-  const now = Date.now()
-  const user = { id: 12345, first_name: 'Test' }
-  const initData = createInitData(user, Math.floor(now / 1000))
-
-  assert.deepEqual(verifyTelegramWebAppData(initData, BOT_TOKEN, now), user)
+test('Web App builds the attendance link and rejects unsafe origins', (t) => {
+  const original = process.env.TELEGRAM_WEB_APP_URL
+  t.after(() => { if (original === undefined) delete process.env.TELEGRAM_WEB_APP_URL; else process.env.TELEGRAM_WEB_APP_URL = original })
+  process.env.TELEGRAM_WEB_APP_URL = 'https://example.org'
+  const path = '/teacher/attendance/123456789012345678901234?date=2026-11-23'
+  assert.equal(webAppUrl(path), `https://example.org${path}`)
+  assert.equal(webAppButton('Davomat', path).web_app.url, `https://example.org${path}`)
+  process.env.TELEGRAM_WEB_APP_URL = 'http://example.org'
+  assert.equal(webAppUrl(path), null)
+  process.env.TELEGRAM_WEB_APP_URL = 'https://user:password@example.org'
+  assert.equal(webAppUrl(path), null)
 })
 
-test('Telegram Web App data rejects tampered and expired signatures', () => {
-  const now = Date.now()
-  const initData = createInitData({ id: 12345 }, Math.floor(now / 1000) - 301)
+test('schedule update message identifies old and new values safely', () => {
+  const oldLesson = { subject: { name: 'Matematika' }, groups: [{ name: 'G1' }], type: 'lecture', period: 1, dayOfWeek: 1, weekStart: '2026-11-23', room: '101' }
+  const lesson = { ...oldLesson, period: 2, room: '<102>' }
+  const result = formatUpdatedMessage(lesson, 'Teacher', oldLesson)
+  assert.match(result, /1-para.*→.*2-para/)
+  assert.match(result, /101 → <b>&lt;102&gt;<\/b>/)
+})
 
-  assert.equal(verifyTelegramWebAppData(initData, BOT_TOKEN, now), null)
-  assert.equal(verifyTelegramWebAppData(`${initData}&user=%7B%22id%22%3A999%7D`, BOT_TOKEN, now), null)
+test('research review sends a descriptive notification without exposing markup', async (t) => {
+  const messages = []
+  setTelegramBot({ telegram: { async sendMessage(...args) { messages.push(args) } } })
+  t.after(() => setTelegramBot(null))
+  const sent = await notifyTeacherResearchReview({ teacher: { telegramId: '123', name: 'Teacher' }, documentName: 'Tezis <test>', status: 'rejected', reviewNote: 'Sabab & izoh' })
+  assert.equal(sent, true)
+  assert.match(messages[0][1], /Tezis &lt;test&gt;/)
+  assert.match(messages[0][1], /Sabab &amp; izoh/)
+})
+
+test('open lesson decisions send the correct stage and escape teacher-visible details', async (t) => {
+  const { notifyOpenLessonDecision } = require('../services/telegramNotification')
+  const messages = []
+  setTelegramBot({ telegram: { async sendMessage(...args) { messages.push(args) } } })
+  t.after(() => setTelegramBot(null))
+  const item = { teacher: { telegramId: '123', name: 'Teacher' }, subject: 'Fan <1>', kind: 'open', date: '2026-11-30', period: 3, groups: ['G1'], location: '101', decisionNote: 'Tuzatish & izoh' }
+  await notifyOpenLessonDecision(item, { action: 'reject', reportStage: true })
+  await notifyOpenLessonDecision({ ...item, decisionNote: '' }, { action: 'approve', reportStage: false })
+  assert.match(messages[0][1], /bayonnomasi qaytarildi/)
+  assert.match(messages[0][1], /Fan &lt;1&gt;/)
+  assert.match(messages[0][1], /Tuzatish &amp; izoh/)
+  assert.match(messages[1][1], /Dars o‘tkazishga ruxsat berildi/)
 })

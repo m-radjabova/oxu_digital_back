@@ -107,7 +107,10 @@ async function deleteStructureItem(req, res) {
   if (!item) return res.status(404).json({ message: 'Bo‘lim topilmadi.' })
   let linked
   if (req.params.type === 'faculties') linked = await Department.exists({ faculty: item._id })
-  else if (req.params.type === 'departments') linked = await Direction.exists({ department: item._id })
+  else if (req.params.type === 'departments') {
+    linked = await Direction.exists({ department: item._id })
+    if (!linked) linked = await User.exists({ managedDepartment: item._id })
+  }
   else {
     const references = await Promise.all([
       Group.exists({ direction: item._id }),

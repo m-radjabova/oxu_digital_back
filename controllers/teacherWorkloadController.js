@@ -1,4 +1,5 @@
 const ExcelJS = require('exceljs')
+const { downloadFilename } = require('../utils/downloadFilename')
 const Lesson = require('../models/Lesson')
 const Attendance = require('../models/Attendance')
 const { addDays } = require('../utils/week')
@@ -46,7 +47,9 @@ async function exportMyWorkload(req, res) {
   sheet.getRow(5).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF123565' } }
   sheet.columns.forEach((column, index) => { column.width = [8, 28, 35, 16, 18, 24, 20, 20][index] })
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-  res.setHeader('Content-Disposition', `attachment; filename="mening-yuklamalarim-${data.year}.xlsx"`)
+  const groups = [...new Set(data.rows.flatMap(row => row.groups))].join(', ')
+  const filename = downloadFilename(['Dars yuklamalari', data.teacher.name, groups, `${data.year}-${data.year + 1}`, { fall: 'Kuzgi semestr', spring: 'Bahorgi semestr', all: 'O‘quv yili' }[data.semester]], 'xlsx')
+  res.attachment(filename)
   await workbook.xlsx.write(res)
   res.end()
 }

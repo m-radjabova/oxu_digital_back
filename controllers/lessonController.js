@@ -1,3 +1,4 @@
+const { notifyLessonChange } = require('../services/workspaceNotification')
 const mongoose = require('mongoose')
 const Room = require('../models/Room')
 const Group = require('../models/Group')
@@ -50,7 +51,7 @@ async function listLessons(req, res) {
   }
   if (directionScope && !directionScope.directionIds.length) return res.json([])
 
-  if (req.user.role === 'teacher') {
+  if (['teacher', 'department_head'].includes(req.user.role)) {
     filter.teacher = req.user._id
   } else if (req.user.role === 'student') {
     if (!req.user.group) return res.json([])
@@ -144,7 +145,7 @@ async function validateLessonFields(input, currentLessonId = null) {
   if (groups.length !== groupIds.length) {
     return { error: 'Tanlangan guruhlardan biri topilmadi.' }
   }
-  if (!subject || !teacher || teacher.role !== 'teacher' || teacher.isActive === false) {
+  if (!subject || !teacher || !['teacher', 'department_head'].includes(teacher.role) || teacher.isActive === false) {
     return { error: 'Tanlangan fan yoki faol o‘qituvchi topilmadi.' }
   }
   const assignedGroups = new Set((subject.groups || []).map((groupId) => groupId.toString()))
@@ -275,6 +276,7 @@ async function createLesson(req, res) {
       lessonChangedEvent(populated._id, [populated], 'created'),
     )
 
+    void notifyLessonChange([populated], 'created').catch((error) => console.error('[Notification]', error.message))
     // O'qituvchiga Telegram xabar yuborish
     notifyTeacherLesson({ lesson: populated, action: 'created' }).catch((notifyError) => {
       console.error('[LessonController] Telegram notification failed:', notifyError.message)
@@ -322,6 +324,7 @@ async function updateLesson(req, res) {
       lessonChangedEvent(populated._id, [existingLesson, populated], 'updated'),
     )
 
+    void notifyLessonChange([existingLesson, populated], 'updated').catch((error) => console.error('[Notification]', error.message))
     // O'qituvchiga Telegram xabar yuborish
     notifyTeacherLesson({
       lesson: populated,
@@ -365,6 +368,7 @@ async function deleteLesson(req, res) {
     lessonChangedEvent(existingLesson._id, [existingLesson], 'deleted'),
   )
 
+  void notifyLessonChange([existingLesson], 'deleted').catch((error) => console.error('[Notification]', error.message))
   // O'qituvchiga Telegram xabar yuborish
   notifyTeacherLesson({
     lesson: existingLesson,

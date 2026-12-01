@@ -8,6 +8,7 @@ const connectDatabase = require('./config/db')
 const { createRealtimeServer } = require('./services/realtime')
 const startTelegramBot = require('./services/telegramBot')
 const { startLessonReminders } = require('./services/telegramLessonReminder')
+const { startAttendanceReminders } = require('./services/telegramAttendanceReminder')
 
 const port = Number(process.env.PORT) || 5050
 async function startServer() {
@@ -33,12 +34,13 @@ async function startServer() {
   }
   const stopLessonReminders = telegramBot ? startLessonReminders() : null
   app.locals.telegramLessonRemindersRunning = Boolean(stopLessonReminders)
+  const stopAttendanceReminders = telegramBot ? startAttendanceReminders() : null
   let stopping = false
   const stop = async (signal) => {
     if (stopping) return
     stopping = true
     app.locals.telegramLessonRemindersRunning = false
-    await stopLessonReminders?.()
+    await Promise.all([stopLessonReminders?.(), stopAttendanceReminders?.()])
     telegramBot?.stop(signal)
     io.close(() => process.exit(0))
   }

@@ -12,8 +12,9 @@ function publicUser(user) {
     group: user.group || null,
     isActive: user.isActive !== false,
   }
+  if (user.role === 'department_head') payload.managedDepartmentId = user.managedDepartment?.toString() || null
   // O‘qituvchiga biriktirilgan fanlar (hisob yaratishda tanlanadi).
-  if (user.role === 'teacher') {
+  if (['teacher', 'department_head'].includes(user.role)) {
     payload.subjectIds = (user.subjects || []).map((subjectId) => subjectId.toString())
     payload.directionIds = (user.directions || []).map((directionId) => directionId.toString())
   }

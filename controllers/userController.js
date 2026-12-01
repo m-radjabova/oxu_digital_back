@@ -5,6 +5,7 @@ const Group = require('../models/Group')
 const Lesson = require('../models/Lesson')
 const Subject = require('../models/Subject')
 const Direction = require('../models/Direction')
+const Department = require('../models/Department')
 const TeacherAvailability = require('../models/TeacherAvailability')
 const TelegramLinkCode = require('../models/TelegramLinkCode')
 const User = require('../models/User')
@@ -13,7 +14,7 @@ const { parsePagination } = require('../utils/pagination')
 const { resolveDirectionScope } = require('../utils/academicStructure')
 const { disconnectRealtimeUser } = require('../utils/realtimeEvents')
 
-const MANAGED_ROLES = ['teacher', 'student']
+const MANAGED_ROLES = ['teacher', 'student', 'department_head']
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 async function findManagedUser(id) {
@@ -33,7 +34,7 @@ async function removeTeacherSchedule(teacherId) {
 // O‘qituvchi o‘tadigan fanlarning yagona manbasi — administrator hisobda biriktirgan `subjects`.
 // Oldingi jadval darslari ruxsatlar ro‘yxatini o‘zboshimchalik bilan kengaytirmaydi.
 async function buildTeacherSubjectMap(users) {
-  const teachers = users.filter((user) => user.role === 'teacher')
+  const teachers = users.filter((user) => ['teacher', 'department_head'].includes(user.role))
   if (!teachers.length) return new Map()
   const map = new Map()
   for (const teacher of teachers) {
@@ -45,7 +46,7 @@ async function buildTeacherSubjectMap(users) {
 
 function publicUserWithSubjects(user, subjectMap) {
   const base = publicUser(user)
-  if (user.role !== 'teacher') return base
+  if (!['teacher', 'department_head'].includes(user.role)) return base
   const subjectIds = subjectMap.get(user._id.toString())
   const directionIds = (user.directions || []).map((direction) =>
     direction._id ? direction._id.toString() : direction.toString(),
@@ -104,27 +105,28 @@ async function countManagedUsers() {
   for (const row of rows) {
     counts.total += row.count
     counts.inactive += row.inactive
-    if (row._id === 'teacher') counts.teachers = row.count
+    if (['teacher', 'department_head'].includes(row._id)) counts.teachers += row.count
     if (row._id === 'student') counts.students = row.count
   }
   return counts
 }
 
 async function listUsers(req, res) {
-  const role = ['teacher', 'student'].includes(req.query.role) ? req.query.role : undefined
-  const filter = role ? { role } : { role: { $in: ['teacher', 'student'] } }
+  const role = MANAGED_ROLES.includes(req.query.role) ? req.query.role : undefined
+  const filter = role ? { role: role === 'teacher' ? { $in: ['teacher', 'department_head'] } : role } : { role: { $in: MANAGED_ROLES } }
   const search = typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 100) : ''
   if (search) {
     const pattern = new RegExp(escapeRegex(search), 'i')
     filter.$or = [{ name: pattern }, { email: pattern }]
   }
+  if (req.query.isActive === 'true' || req.query.isActive === 'false') filter.isActive = req.query.isActive === 'true'
   const structureScope = await resolveDirectionScope(req.query)
   if (structureScope?.error) return res.status(400).json({ message: structureScope.error })
   if (structureScope) {
     if (role === 'student') {
       return res.status(400).json({ message: 'Fakultet va yo‘nalish filtrlari faqat o‘qituvchilar uchun ishlaydi.' })
     }
-    filter.role = 'teacher'
+    filter.role = { $in: ['teacher', 'department_head'] }
     filter.directions = { $in: structureScope.directionIds }
   }
 
@@ -161,12 +163,12 @@ async function listUsers(req, res) {
 }
 
 async function createUser(req, res) {
-  const { name, email, password, role, groupId, subjectIds, directionIds } = req.body || {}
+  const { name, email, password, role, groupId, subjectIds, directionIds, managedDepartmentId } = req.body || {}
   if (
     typeof name !== 'string' || !name.trim() ||
     typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ||
     typeof password !== 'string' || password.length < 8 ||
-    !['teacher', 'student'].includes(role)
+    !MANAGED_ROLES.includes(role)
   ) {
     return res.status(400).json({
       message: 'Ism, to‘g‘ri email, kamida 8 belgili parol va teacher/student roli kerak.',
@@ -186,23 +188,28 @@ async function createUser(req, res) {
   // Fanlar faqat o‘qituvchi uchun saqlanadi (bir nechta fan tanlanishi mumkin).
   let subjects = []
   let directions = []
-  if (role === 'teacher') {
+  if (['teacher', 'department_head'].includes(role)) {
     const subjectResult = await resolveSubjectIds(subjectIds)
     if (subjectResult.error) return res.status(400).json({ message: subjectResult.error })
     subjects = subjectResult.subjectIds
     const directionResult = await resolveTeacherDirectionIds(directionIds)
     if (directionResult.error) return res.status(400).json({ message: directionResult.error })
     directions = directionResult.directionIds
-    if (!directions.length) {
+    if (role === 'teacher' && !directions.length) {
       return res.status(400).json({ message: 'O‘qituvchiga kamida bitta yo‘nalish biriktiring.' })
     }
   }
 
+  let managedDepartment = null
+  if (role === 'department_head') {
+    if (!mongoose.isValidObjectId(managedDepartmentId) || !(managedDepartment = await Department.findOne({ _id: managedDepartmentId, isActive: true }))) return res.status(400).json({ message: 'Mudir uchun faol kafedrani tanlang.' })
+  }
   const user = await User.create({
     name: name.trim(),
     email: email.trim().toLowerCase(),
     password: await bcrypt.hash(password, 12),
     role,
+    managedDepartment: managedDepartment?._id || null,
     group: group?._id || null,
     subjects,
     directions,
@@ -218,7 +225,7 @@ async function updateUser(req, res) {
   const previousRole = user.role
   const previousGroupId = user.group?.toString() || ''
 
-  const { name, email, password, role, groupId, subjectIds, directionIds } = req.body || {}
+  const { name, email, password, role, groupId, subjectIds, directionIds, managedDepartmentId } = req.body || {}
   const trimmedName = typeof name === 'string' ? name.trim() : ''
   const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : ''
   const hasNewPassword = typeof password === 'string' && password.length > 0
@@ -252,12 +259,12 @@ async function updateUser(req, res) {
   // O‘qituvchi fanlari yangilanadi; talabaga o‘tkazilsa ro‘yxat tozalanadi.
   let subjects = null
   let directions = null
-  if (role === 'teacher' && subjectIds !== undefined) {
+  if (['teacher', 'department_head'].includes(role) && subjectIds !== undefined) {
     const subjectResult = await resolveSubjectIds(subjectIds)
     if (subjectResult.error) return res.status(400).json({ message: subjectResult.error })
     subjects = subjectResult.subjectIds
   }
-  if (role === 'teacher' && directionIds !== undefined) {
+  if (['teacher', 'department_head'].includes(role) && directionIds !== undefined) {
     const directionResult = await resolveTeacherDirectionIds(directionIds)
     if (directionResult.error) return res.status(400).json({ message: directionResult.error })
     directions = directionResult.directionIds
@@ -266,8 +273,13 @@ async function updateUser(req, res) {
     return res.status(400).json({ message: 'O‘qituvchiga kamida bitta yo‘nalish biriktiring.' })
   }
 
+  let managedDepartment = null
+  if (role === 'department_head') {
+    if (!mongoose.isValidObjectId(managedDepartmentId) || !(managedDepartment = await Department.findOne({ _id: managedDepartmentId, isActive: true }))) return res.status(400).json({ message: 'Mudir uchun faol kafedrani tanlang.' })
+  }
+
   // Rol o‘zgarsa, o‘qituvchiga tegishli jadval ma’lumotlari yangi rolga mos bo‘lmay qoladi.
-  if (user.role === 'teacher' && role !== 'teacher') {
+  if (['teacher', 'department_head'].includes(user.role) && role === 'student') {
     await removeTeacherSchedule(user._id)
     await TelegramLinkCode.deleteMany({ user: user._id })
   }
@@ -275,9 +287,10 @@ async function updateUser(req, res) {
   user.name = trimmedName
   user.email = normalizedEmail
   user.role = role
+  user.managedDepartment = managedDepartment?._id || null
   user.group = group ? group._id : null
-  user.subjects = role === 'teacher' ? (subjects || user.subjects || []) : []
-  user.directions = role === 'teacher' ? (directions || user.directions || []) : []
+  user.subjects = role !== 'student' ? (subjects || user.subjects || []) : []
+  user.directions = role !== 'student' ? (directions || user.directions || []) : []
   if (hasNewPassword) user.password = await bcrypt.hash(password, 12)
   await user.save()
   if (previousRole !== user.role || previousGroupId !== (user.group?.toString() || '')) {

@@ -1,3 +1,4 @@
+const { attendanceNotificationLink, normalizeNotificationLink } = require('../utils/notificationLink')
 const express = require('express')
 const mongoose = require('mongoose')
 const { requireAuth } = require('../middleware/auth')
@@ -60,12 +61,12 @@ router.get('/notifications', asyncHandler(async (req, res) => {
     const current = lessons.filter((l) => addDays(l.weekStart, l.dayOfWeek - 1) === today && PERIOD_TIMES[l.period] && time >= PERIOD_TIMES[l.period].slice(0, 5))
     const attendance = await Attendance.find({ lesson: { $in: current.map((l) => l._id) }, date: today }).select('lesson').lean()
     const recorded = new Set(attendance.map((a) => String(a.lesson)))
-    await Promise.all(current.filter((l) => !recorded.has(String(l._id))).map((l) => Notification.updateOne({ recipient: req.user._id, key: `attendance:${l._id}:${today}` }, { $setOnInsert: { title: 'Davomatni kiriting', message: l.subject?.name || 'Bugungi dars', link: `/teacher/attendance/${l._id}` } }, { upsert: true })))
+    await Promise.all(current.filter((l) => !recorded.has(String(l._id))).map((l) => Notification.updateOne({ recipient: req.user._id, key: `attendance:${l._id}:${today}` }, { $setOnInsert: { title: 'Davomatni kiriting', message: l.subject?.name || 'Bugungi dars', link: attendanceNotificationLink(l._id, today) } }, { upsert: true })))
     await Notification.deleteMany({ recipient: req.user._id, key: { $regex: '^attendance:' }, createdAt: { $lt: new Date(Date.now() - 30 * 86400000) } })
     if (recorded.size) await Notification.deleteMany({ recipient: req.user._id, key: { $in: [...recorded].map((id) => `attendance:${id}:${today}`) } })
   }
   const [items, unread] = await Promise.all([Notification.find({ recipient: req.user._id }).sort({ createdAt: -1 }).limit(50).lean(), Notification.countDocuments({ recipient: req.user._id, readAt: null })])
-  res.json({ items, unread })
+  res.json({ items: items.map(normalizeNotificationLink), unread })
 }))
 router.patch('/notifications/:id/read', asyncHandler(async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ message: 'Identifikator noto‘g‘ri.' })

@@ -55,6 +55,7 @@ app.get('/health', (_req, res) => {
 
 app.use(apiLimiter)
 app.use('/open-lessons', express.json({ limit: '8mb' }), require('./routes/openLessonRoutes'))
+app.use('/mentorship', require('./routes/mentorshipRoutes'))
 app.use('/workspace', require('./routes/workspaceRoutes'))
 app.use('/research', require('./routes/researchRoutes'))
 app.use('/department-head', require('./routes/departmentHeadRoutes'))

@@ -51,7 +51,7 @@ function publicUserWithSubjects(user, subjectMap) {
   const directionIds = (user.directions || []).map((direction) =>
     direction._id ? direction._id.toString() : direction.toString(),
   )
-  return { ...base, subjectIds: subjectIds ? Array.from(subjectIds) : [], directionIds }
+  return { ...base, subjectIds: subjectIds ? Array.from(subjectIds) : [], directionIds, employmentShare: user.employmentShare ?? null }
 }
 
 // Hisob yaratishda tanlangan fanlar ro‘yxatini tekshiradi.
@@ -163,7 +163,7 @@ async function listUsers(req, res) {
 }
 
 async function createUser(req, res) {
-  const { name, email, password, role, groupId, subjectIds, directionIds, managedDepartmentId } = req.body || {}
+  const { name, email, password, role, groupId, subjectIds, directionIds, managedDepartmentId, employmentShare } = req.body || {}
   if (
     typeof name !== 'string' || !name.trim() ||
     typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ||
@@ -174,6 +174,8 @@ async function createUser(req, res) {
       message: 'Ism, to‘g‘ri email, kamida 8 belgili parol va teacher/student roli kerak.',
     })
   }
+
+  if (employmentShare !== undefined && employmentShare !== null && (typeof employmentShare !== 'number' || !Number.isFinite(employmentShare) || employmentShare < 0)) return res.status(400).json({ message: 'Shtat hissasi manfiy bo‘lmagan son bo‘lishi kerak.' })
 
   let group = null
   if (role === 'student') {
@@ -210,6 +212,7 @@ async function createUser(req, res) {
     password: await bcrypt.hash(password, 12),
     role,
     managedDepartment: managedDepartment?._id || null,
+    employmentShare: role === 'student' ? null : (employmentShare ?? null),
     group: group?._id || null,
     subjects,
     directions,
@@ -225,7 +228,7 @@ async function updateUser(req, res) {
   const previousRole = user.role
   const previousGroupId = user.group?.toString() || ''
 
-  const { name, email, password, role, groupId, subjectIds, directionIds, managedDepartmentId } = req.body || {}
+  const { name, email, password, role, groupId, subjectIds, directionIds, managedDepartmentId, employmentShare } = req.body || {}
   const trimmedName = typeof name === 'string' ? name.trim() : ''
   const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : ''
   const hasNewPassword = typeof password === 'string' && password.length > 0
@@ -240,6 +243,8 @@ async function updateUser(req, res) {
       message: 'Ism, to‘g‘ri email va teacher/student rolini kiriting. Yangi parol kiritilsa kamida 8 belgidan iborat bo‘lsin.',
     })
   }
+
+  if (employmentShare !== undefined && employmentShare !== null && (typeof employmentShare !== 'number' || !Number.isFinite(employmentShare) || employmentShare < 0)) return res.status(400).json({ message: 'Shtat hissasi manfiy bo‘lmagan son bo‘lishi kerak.' })
 
   let group = null
   if (role === 'student') {
@@ -288,6 +293,8 @@ async function updateUser(req, res) {
   user.email = normalizedEmail
   user.role = role
   user.managedDepartment = managedDepartment?._id || null
+  if (role === 'student') user.employmentShare = null
+  else if (employmentShare !== undefined) user.employmentShare = employmentShare
   user.group = group ? group._id : null
   user.subjects = role !== 'student' ? (subjects || user.subjects || []) : []
   user.directions = role !== 'student' ? (directions || user.directions || []) : []

@@ -1,7 +1,8 @@
 const mongoose = require('mongoose')
 const Lesson = require('../models/Lesson')
 const TeacherAvailability = require('../models/TeacherAvailability')
-const { getWeekStart } = require('../utils/week')
+const { getWeekStart, addDays } = require('../utils/week')
+const { isPastAvailability } = require('../utils/availabilityTime')
 const { emitRealtime } = require('../utils/realtimeEvents')
 
 function publicAvailability(slot) {
@@ -68,6 +69,10 @@ async function createTeacherAvailability(req, res) {
     !weekStart
   ) {
     return res.status(400).json({ message: 'Hafta, hafta kuni va para ma’lumotlarini tekshiring.' })
+  }
+
+  if (isPastAvailability(addDays(weekStart, dayOfWeek - 1), period)) {
+    return res.status(400).json({ message: 'Boshlangan yoki o‘tgan vaqtni band qilib bo‘lmaydi.' })
   }
 
   const lesson = await Lesson.exists({

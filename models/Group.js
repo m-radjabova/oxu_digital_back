@@ -9,6 +9,8 @@ const groupSchema = new mongoose.Schema(
     admissionYear: { type: Number, min: 1900, max: 2100 },
     studentLimit: { type: Number, min: 1, max: 500, default: 30 },
     isActive: { type: Boolean, default: true },
+    mentor: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null, select: false },
+    mentorDepartment: { type: mongoose.Schema.Types.ObjectId, ref: 'Department', default: null, select: false },
     scheduleRevision: { type: Number, default: 0, select: false },
   },
   {
@@ -23,5 +25,7 @@ const groupSchema = new mongoose.Schema(
     },
   },
 )
+
+groupSchema.index({ mentor: 1, isActive: 1 })
 
 module.exports = mongoose.model('Group', groupSchema)

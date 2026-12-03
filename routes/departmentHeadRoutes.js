@@ -9,8 +9,53 @@ const Direction = require('../models/Direction')
 const User = require('../models/User')
 const Article = require('../models/Article')
 const { calculateRankings } = require('../utils/researchRating')
+const Lesson = require('../models/Lesson')
+const TeacherAvailability = require('../models/TeacherAvailability')
+const { addDays, getTodayDateKey, getWeekStart } = require('../utils/week')
+const { academicPeriod, currentAcademicYear } = require('../utils/teacherWorkload')
 const router = express.Router()
 router.use(requireAuth, allowRoles('department_head'))
+async function departmentScope(user) {
+  const department = await Department.findOne({ _id: user.managedDepartment, isActive: true }).select('name').lean()
+  if (!department) return null
+  const directions = await Direction.find({ department: department._id }).select('_id').lean()
+  return { department, directions: directions.map(direction => direction._id) }
+}
+
+router.get('/staff', asyncHandler(async (req, res) => {
+  const scope = await departmentScope(req.user)
+  if (!scope) return res.status(403).json({ message: 'Kafedrangiz topilmadi yoki faol emas.' })
+  const year = req.query.year === undefined ? currentAcademicYear() : Number(req.query.year)
+  const semester = req.query.semester || academicPeriod(getTodayDateKey()).semester
+  if (!Number.isInteger(year) || year < 1900 || year > 2100 || !['fall', 'spring'].includes(semester)) return res.status(400).json({ message: 'O‘quv yili yoki semestr noto‘g‘ri.' })
+  const teachers = await User.find({ role: { $in: ['teacher', 'department_head'] }, isActive: true, directions: { $in: scope.directions } }).select('name email role employmentShare lastLoginAt').sort({ name: 1 }).lean()
+  const semesterStart = semester === 'fall' ? `${year}-09-01` : `${year + 1}-02-01`
+  const semesterEnd = semester === 'fall' ? `${year + 1}-02-01` : `${year + 1}-09-01`
+  // Calculate totals in MongoDB so individual lesson records are not sent to Node.
+  const grouped = teachers.length ? await Lesson.aggregate([
+    { $match: { teacher: { $in: teachers.map(t => t._id) }, status: { $ne: 'cancelled' }, weekStart: { $gte: addDays(semesterStart, -6), $lt: semesterEnd } } },
+    { $addFields: { lessonDate: { $add: [{ $dateFromString: { dateString: '$weekStart', format: '%Y-%m-%d', timezone: 'UTC' } }, { $multiply: [{ $subtract: ['$dayOfWeek', 1] }, 86400000] }] } } },
+    { $match: { lessonDate: { $gte: new Date(`${semesterStart}T00:00:00Z`), $lt: new Date(`${semesterEnd}T00:00:00Z`) } } },
+    { $group: { _id: '$teacher', total: { $sum: { $ifNull: ['$academicHours', 2] } }, lecture: { $sum: { $cond: [{ $eq: ['$type', 'lecture'] }, { $ifNull: ['$academicHours', 2] }, 0] } } } },
+  ]) : []
+  const totals = new Map(grouped.map(item => [String(item._id), { total: item.total, lecture: item.lecture }]))
+  res.json({ department: scope.department.name, year, semester, teachers: teachers.map(t => ({ id: String(t._id), name: t.name, email: t.email, role: t.role, employmentShare: t.employmentShare ?? null, lastLoginAt: t.lastLoginAt || null, ...(totals.get(String(t._id)) || { total: 0, lecture: 0 }) })) })
+}))
+
+router.get('/staff/:id/schedule', asyncHandler(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ message: 'O‘qituvchi identifikatori noto‘g‘ri.' })
+  const scope = await departmentScope(req.user)
+  if (!scope) return res.status(403).json({ message: 'Kafedrangiz topilmadi yoki faol emas.' })
+  const teacher = await User.findOne({ _id: req.params.id, role: { $in: ['teacher', 'department_head'] }, isActive: true, directions: { $in: scope.directions } }).select('name').lean()
+  if (!teacher) return res.status(404).json({ message: 'O‘qituvchi kafedrangizda topilmadi.' })
+  const weekStart = req.query.weekStart === undefined ? getWeekStart(getTodayDateKey()) : typeof req.query.weekStart === 'string' ? getWeekStart(req.query.weekStart) : null
+  if (!weekStart) return res.status(400).json({ message: 'Hafta sanasi noto‘g‘ri.' })
+  const [lessons, unavailable] = await Promise.all([
+    Lesson.find({ teacher: teacher._id, weekStart, status: { $ne: 'cancelled' } }).select('subject groups type dayOfWeek period room').populate('subject', 'name').populate('groups', 'name').lean(),
+    TeacherAvailability.find({ teacher: teacher._id, weekStart }).select('dayOfWeek period').lean(),
+  ])
+  res.json({ teacher: teacher.name, weekStart, lessons: lessons.map(l => ({ id: String(l._id), subject: l.subject?.name || 'Fan ko‘rsatilmagan', groups: l.groups.filter(Boolean).map(g => g.name), type: l.type, dayOfWeek: l.dayOfWeek, period: l.period, room: l.room })), unavailable: unavailable.map(slot => ({ dayOfWeek: slot.dayOfWeek, period: slot.period })) })
+}))
 router.get('/limits', asyncHandler(async (req, res) => {
   const department = await Department.findOne({ _id: req.user.managedDepartment, isActive: true }).select('name')
   if (!department) return res.status(403).json({ message: 'Kafedrangiz topilmadi yoki faol emas.' })

@@ -20,6 +20,8 @@ const userSchema = new mongoose.Schema(
     subjects: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Subject' }],
     directions: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Direction' }],
     isActive: { type: Boolean, default: true },
+    lastLoginAt: { type: Date, default: null },
+    employmentShare: { type: Number, min: 0, default: null },
     tokenVersion: { type: Number, default: 0 },
     isDemoAccount: { type: Boolean, default: false, select: false },
   },

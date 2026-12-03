@@ -36,7 +36,9 @@ async function login(req, res) {
     return res.status(401).json({ message: 'Email yoki parol noto‘g‘ri.' })
   }
 
-  res.cookie(COOKIE_NAME, signAccessToken(user), cookieOptions(body.remember !== false))
+  const token = signAccessToken(user)
+  await User.updateOne({ _id: user._id }, { $max: { lastLoginAt: new Date() } }, { timestamps: false })
+  res.cookie(COOKIE_NAME, token, cookieOptions(body.remember !== false))
   res.json({ user: publicUser(user) })
 }
 
@@ -61,7 +63,9 @@ async function telegramWebAppLogin(req, res) {
     return res.status(403).json({ message: 'Avval OXU profilingizdan Telegram botni ulang.' })
   }
 
-  res.cookie(COOKIE_NAME, signAccessToken(user), cookieOptions())
+  const token = signAccessToken(user)
+  await User.updateOne({ _id: user._id }, { $max: { lastLoginAt: new Date() } }, { timestamps: false })
+  res.cookie(COOKIE_NAME, token, cookieOptions())
   res.json({
     user: publicUser(user),
     telegramUserId: String(telegramUser.id),

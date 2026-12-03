@@ -5,7 +5,7 @@ const User = require('../models/User')
 const { getAttendanceDateInfo, mapStudentAttendance, validateAttendanceEntries } = require('../utils/attendance')
 const { getWeekStart, isDateInWeek } = require('../utils/week')
 const { emitRealtime, roomsForLessons } = require('../utils/realtimeEvents')
-const { attendanceWindow } = require('../utils/attendanceWindow')
+const { attendanceWindow, attendanceWindowMessage } = require('../utils/attendanceWindow')
 
 async function getTeacherLesson(lessonId, teacherId) {
   return Lesson.findOne({ _id: lessonId, teacher: teacherId })
@@ -100,7 +100,6 @@ async function getLessonAttendance(req, res) {
       .populate('entries.student', 'name email')
       .lean(),
   ])
-  if (!attendance && !attendanceWindow(req.query.date, lesson.period)?.open) return res.status(403).json({ message: 'Davomatni faqat dars boshlanganidan tugaguniga qadar olish mumkin.' })
   const previousLessons = await Lesson.find({ teacher: req.user._id, subject: lesson.subject._id, groups: { $all: lesson.groups.map((group) => group._id), $size: lesson.groups.length } }).select('_id').lean()
   const previousAttendance = await Attendance.findOne({ lesson: { $in: previousLessons.map((item) => item._id) }, date: { $lt: req.query.date } }).sort({ date: -1, takenAt: -1 }).populate('entries.student', 'name email').lean()
   res.json({
@@ -122,7 +121,7 @@ async function takeAttendance(req, res) {
     return res.status(400).json({ message: 'Tanlangan sana bu darsning haftasi va kuniga mos emas.' })
   }
 
-  if (!attendanceWindow(req.body.date, lesson.period)?.open) return res.status(403).json({ message: 'Davomatni faqat dars boshlanganidan tugaguniga qadar olish mumkin.' })
+  if (!attendanceWindow(req.body.date, lesson.period)?.open) return res.status(403).json({ message: attendanceWindowMessage(req.body.date, lesson.period) })
   const students = await getRoster(lesson.groups.map((group) => group._id))
   if (!students.length) return res.status(400).json({ message: 'Guruhda faol talaba yo‘q.' })
 
@@ -130,7 +129,7 @@ async function takeAttendance(req, res) {
   if (result.error) return res.status(400).json({ message: result.error })
   if (req.body.note !== undefined && (typeof req.body.note !== 'string' || req.body.note.length > 1000)) return res.status(400).json({ message: 'Izoh 1000 belgidan oshmasin.' })
 
-  if (!attendanceWindow(req.body.date, lesson.period)?.open) return res.status(403).json({ message: 'Dars vaqti tugadi. Davomatni saqlab bo‘lmaydi.' })
+  if (!attendanceWindow(req.body.date, lesson.period)?.open) return res.status(403).json({ message: attendanceWindowMessage(req.body.date, lesson.period) })
   try {
     const attendance = await Attendance.create({
       lesson: lesson._id,

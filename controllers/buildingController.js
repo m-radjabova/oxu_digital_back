@@ -68,9 +68,10 @@ async function listBuildings(req, res) {
       .populate('teacher', 'name')
       .populate('groups', 'name')
       .lean()
+    const buildingsById = new Map(buildings.map(building => [String(building._id), building]))
     const knownRoomKeys = new Map(
       rooms.map((room) => {
-        const building = buildings.find(({ _id }) => _id.toString() === room.building.toString())
+        const building = buildingsById.get(String(room.building))
         return [normalizeRoomKey(formatRoomName(building?.name || '', room.number)), room._id.toString()]
       }),
     )
@@ -100,7 +101,8 @@ async function listBuildings(req, res) {
       occupied: Boolean(lessons),
       lesson: lessons || null,
     }
-    roomsByBuilding.set(buildingId, [...(roomsByBuilding.get(buildingId) || []), item])
+    if (!roomsByBuilding.has(buildingId)) roomsByBuilding.set(buildingId, [])
+    roomsByBuilding.get(buildingId).push(item)
   }
 
   res.json(buildings.map((building) => ({

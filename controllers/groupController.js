@@ -36,10 +36,12 @@ async function parseGroupInput(body) {
 }
 
 async function listGroups(_req, res) {
-  const groups = await Group.find()
-    .populate({ path: 'direction', select: 'name department', populate: { path: 'department', select: 'name faculty', populate: { path: 'faculty', select: 'name' } } })
-    .sort({ name: 1 })
-  const counts = await User.aggregate([{ $match: { role: 'student', isActive: { $ne: false }, group: { $ne: null } } }, { $group: { _id: '$group', count: { $sum: 1 } } }])
+  const [groups, counts] = await Promise.all([
+    Group.find()
+      .populate({ path: 'direction', select: 'name department', populate: { path: 'department', select: 'name faculty', populate: { path: 'faculty', select: 'name' } } })
+      .sort({ name: 1 }),
+    User.aggregate([{ $match: { role: 'student', isActive: { $ne: false }, group: { $ne: null } } }, { $group: { _id: '$group', count: { $sum: 1 } } }]),
+  ])
   const byGroup = new Map(counts.map((item) => [String(item._id), item.count]))
   res.json(groups.map((group) => ({ ...group.toJSON(), studentCount: byGroup.get(String(group._id)) || 0 })))
 }

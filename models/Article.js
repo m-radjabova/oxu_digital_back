@@ -40,4 +40,5 @@ const articleSchema = new mongoose.Schema({
   archived: { type: Boolean, default: false },
 }, { timestamps: true, toJSON: { transform(_doc, value) { value.id = value._id.toString(); delete value._id; delete value.__v; delete value.pdf; return value } } })
 articleSchema.index({ teacher: 1, createdAt: -1 })
+articleSchema.index({ department: 1, status: 1, createdAt: -1 })
 module.exports = mongoose.model('Article', articleSchema)

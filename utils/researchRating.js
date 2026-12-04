@@ -45,6 +45,10 @@ function calculateRankings(teachers, documents, departmentId = null) {
     score.total = Math.round((score.total + points) * 100) / 100
   }
   const result = teachers.map((teacher) => ({ teacher, ...scores.get(String(teacher._id)) })).sort((a, b) => b.total - a.total || String(a.teacher.name).localeCompare(String(b.teacher.name)))
-  return result.map((row, index) => ({ ...row, rank: index > 0 && result[index - 1].total === row.total ? null : index + 1 })).map((row, index, all) => ({ ...row, rank: row.rank || all.slice(0, index).find((previous) => previous.total === row.total).rank }))
+  let rank = 0
+  return result.map((row, index) => {
+    if (index === 0 || result[index - 1].total !== row.total) rank = index + 1
+    return { ...row, rank }
+  })
 }
-module.exports = { POINTS, TYPES, documentScore, documentScores, calculateRankings }
+module.exports = { academicYear, POINTS, TYPES, documentScore, documentScores, calculateRankings }

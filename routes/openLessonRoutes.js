@@ -33,7 +33,12 @@ router.get('/lesson/:lessonId/students', teacher, asyncHandler(async (req, res) 
   if (!mongoose.isValidObjectId(req.params.lessonId)) return res.status(400).json({ message: 'Dars identifikatori noto‘g‘ri.' })
   const lesson = await lessonDetails(Lesson.findOne({ _id: req.params.lessonId, teacher: req.user._id, status: { $ne: 'cancelled' } }))
   if (!lesson) return res.status(404).json({ message: 'Dars topilmadi.' })
-  const groups = await Promise.all(lesson.groups.map(async group => ({ name: group.name, studentCount: await User.countDocuments({ role: 'student', isActive: true, group: group._id }) })))
+  const counts = await User.aggregate([
+    { $match: { role: 'student', isActive: true, group: { $in: lesson.groups.map(group => group._id) } } },
+    { $group: { _id: '$group', count: { $sum: 1 } } },
+  ])
+  const countByGroup = new Map(counts.map(row => [String(row._id), row.count]))
+  const groups = lesson.groups.map(group => ({ name: group.name, studentCount: countByGroup.get(String(group._id)) || 0 }))
   res.json({ studentCount: groups.reduce((total, group) => total + group.studentCount, 0), groups, ...lessonDepartments(lesson) })
 }))
 router.post('/', teacher, asyncHandler(async (req, res) => {

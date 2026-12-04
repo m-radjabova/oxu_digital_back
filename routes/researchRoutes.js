@@ -7,7 +7,7 @@ const TeacherFeedback = require('../models/TeacherFeedback')
 const { notifyTeacherResearchReview } = require('../services/telegramNotification')
 const { requireAuth, allowRoles } = require('../middleware/auth')
 const asyncHandler = require('../middleware/asyncHandler')
-const { POINTS, calculateRankings, documentScores } = require('../utils/researchRating')
+const { documentPage, myRating } = require('../services/researchReports')
 const router = express.Router()
 router.use(requireAuth)
 router.get('/my-feedback', allowRoles('teacher', 'department_head'), asyncHandler(async (req, res) => {
@@ -23,26 +23,14 @@ router.get('/documents', allowRoles('admin'), asyncHandler(async (req, res) => {
       (year !== 'all' && !/^(19|20)\d{2}$/.test(year))) {
     return res.status(400).json({ message: 'Filtr qiymatlari noto‘g‘ri.' })
   }
-  const conditions = []
-  if (kind !== 'all') conditions.push(kind === 'article' ? { $or: [{ kind }, { kind: { $exists: false } }] } : { kind })
-  if (status !== 'all') conditions.push(status === 'pending' ? { $or: [{ status }, { status: { $exists: false } }] } : { status })
-  if (department !== 'all') conditions.push({ department })
-  // Academic years run from September 1 to August 31 in Tashkent (UTC+5).
-  if (year !== 'all') conditions.push({ createdAt: { $gte: new Date(`${year}-08-31T19:00:00.000Z`), $lt: new Date(`${Number(year) + 1}-08-31T19:00:00.000Z`) } })
-  const term = search.trim()
-  if (term) {
-    const pattern = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
-    const teachers = await User.find({ $or: [{ name: pattern }, { email: pattern }] }).select('_id').lean()
-    const labels = { article: 'Maqola', manual: 'O‘quv qo‘llanma', monograph: 'Monografiya', book: 'Kitob', thesis: 'Tezis', dgu: 'DGU / patent', contract: 'Xo‘jalik shartnomasi' }
-    const matchingKinds = Object.keys(labels).filter((key) => pattern.test(labels[key]))
-    const matches = [{ documentName: pattern }, { teacher: { $in: teachers.map((teacher) => teacher._id) } }, { kind: { $in: matchingKinds } }]
-    if (matchingKinds.includes('article')) matches.push({ kind: { $exists: false } })
-    conditions.push({ $or: matches })
+  const { page = '1', limit = '10', name = '', teacher = '', kindLabel = '', departmentName = '', min = '', max = '', sort = '', order = 'asc' } = req.query
+  if ([page, limit, name, teacher, kindLabel, departmentName, min, max, sort, order].some(v => typeof v !== 'string' || v.length > 300) ||
+      !Number.isSafeInteger(Number(page)) || Number(page) < 1 || ![10,20,50].includes(Number(limit)) ||
+      !['', 'name', 'teacher', 'kind', 'departmentName', 'score'].includes(sort) || !['asc','desc'].includes(order) ||
+      !Number.isFinite(Number(min)) || !Number.isFinite(Number(max))) {
+    return res.status(400).json({ message: 'Sahifa yoki filtr noto‘g‘ri.' })
   }
-  const documents = await Article.find(conditions.length ? { $and: conditions } : {}).populate('teacher', 'name email').populate('department', 'name').populate('reviewedBy', 'name').sort({ createdAt: -1 })
-  const approved = await Article.find({ status: 'approved' }).select('teacher kind thesisType certificateType authorCount status createdAt reviewedAt').lean()
-  const points = documentScores(documents, approved)
-  res.json(documents.map((doc, index) => ({ ...doc.toJSON(), score: points[index] })))
+  res.json(await documentPage({ search: search.trim(), kind, department, status, year, page: Number(page), limit: Number(limit), name, teacher, kindLabel, departmentName, min: min ? Number(min) : -Infinity, max: max ? Number(max) : Infinity, sort, desc: order === 'desc' }))
 }))
 router.get('/documents/:id/file', allowRoles('admin'), asyncHandler(async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ message: 'Hujjat identifikatori noto‘g‘ri.' })
@@ -61,18 +49,8 @@ router.patch('/documents/:id/review', allowRoles('admin'), asyncHandler(async (r
   res.json(doc)
 }))
 router.get('/my-rating', allowRoles('teacher', 'department_head'), asyncHandler(async (req, res) => {
-  const teachers = await User.find({ role: { $in: ['teacher', 'department_head'] }, isActive: true }).select('name directions').populate({ path: 'directions', select: 'department', populate: { path: 'department', select: 'name isActive' } }).lean()
-  const documents = await Article.find({ status: 'approved' }).select('teacher department kind thesisType certificateType authorCount status createdAt reviewedAt').lean()
-  const university = calculateRankings(teachers, documents)
-  const mine = university.find((row) => String(row.teacher._id) === String(req.user._id))
-  if (!mine) return res.status(404).json({ message: 'Reyting ma’lumotlari topilmadi.' })
-  const departments = [...new Map((mine.teacher.directions || []).filter((d) => d.department?.isActive).map((d) => [String(d.department._id), d.department])).values()]
-  const departmentRanks = departments.map((department) => {
-    const members = teachers.filter((teacher) => teacher.directions.some((direction) => String(direction.department?._id) === String(department._id)))
-    const ranks = calculateRankings(members, documents, department._id)
-    const rank = ranks.find((row) => String(row.teacher._id) === String(req.user._id))
-    return { id: String(department._id), name: department.name, rank: rank.rank, total: rank.total, members: ranks.length }
-  })
-  res.json({ points: POINTS, total: mine.total, counts: mine.counts, scores: mine.scores, university: { rank: mine.rank, members: university.length }, departments: departmentRanks })
+  const rating = await myRating(String(req.user._id))
+  if (!rating) return res.status(404).json({ message: 'Reyting ma’lumotlari topilmadi.' })
+  res.json(rating)
 }))
 module.exports = router

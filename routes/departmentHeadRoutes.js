@@ -16,9 +16,11 @@ const { academicPeriod, currentAcademicYear } = require('../utils/teacherWorkloa
 const router = express.Router()
 router.use(requireAuth, allowRoles('department_head'))
 async function departmentScope(user) {
-  const department = await Department.findOne({ _id: user.managedDepartment, isActive: true }).select('name').lean()
+  const [department, directions] = await Promise.all([
+    Department.findOne({ _id: user.managedDepartment, isActive: true }).select('name').lean(),
+    Direction.find({ department: user.managedDepartment }).select('_id').lean(),
+  ])
   if (!department) return null
-  const directions = await Direction.find({ department: department._id }).select('_id').lean()
   return { department, directions: directions.map(direction => direction._id) }
 }
 
@@ -63,9 +65,13 @@ router.get('/limits', asyncHandler(async (req, res) => {
   const year = local.getUTCFullYear() - (local.getUTCMonth() < 8 ? 1 : 0)
   const from = new Date(`${year}-08-31T19:00:00.000Z`)
   const to = new Date(`${year + 1}-08-31T19:00:00.000Z`)
-  const docs = await Article.find({ department: department._id, status: 'approved', createdAt: { $gte: from, $lt: to }, kind: { $in: ['dgu', 'book', 'monograph', 'manual', 'contract', 'article', 'thesis'] } }).select('teacher articleType thesisType kind certificateType contractAmount contractNumber partnerOrganization documentName author createdAt reviewedAt').sort({ reviewedAt: -1, _id: 1 }).lean()
-  const directions = await Direction.find({ department: department._id }).select('_id')
-  const teachers = await User.find({ role: { $in: ['teacher', 'department_head'] }, isActive: true, directions: { $in: directions.map(d => d._id) } }).select('name').sort({ name: 1 }).lean()
+  const [docs, teachers] = await Promise.all([
+    Article.find({ department: department._id, status: 'approved', createdAt: { $gte: from, $lt: to }, kind: { $in: ['dgu', 'book', 'monograph', 'manual', 'contract', 'article', 'thesis'] } }).select('teacher articleType thesisType kind certificateType contractAmount contractNumber partnerOrganization documentName author createdAt reviewedAt').sort({ reviewedAt: -1, _id: 1 }).lean(),
+    (async () => {
+      const directions = await Direction.find({ department: department._id }).select('_id')
+      return User.find({ role: { $in: ['teacher', 'department_head'] }, isActive: true, directions: { $in: directions.map(d => d._id) } }).select('name').sort({ name: 1 }).lean()
+    })(),
+  ])
   const count = kind => docs.filter(doc => doc.kind === kind && (kind !== 'dgu' || doc.certificateType === 'dgu')).length
   res.json({ teachers: teachers.map(t => ({ id: String(t._id), name: t.name })), documents: docs.filter(doc => doc.kind !== 'dgu' || doc.certificateType === 'dgu').map(doc => ({ id: String(doc._id), kind: doc.kind, teacherId: String(doc.teacher), articleType: doc.articleType, thesisType: doc.thesisType, createdAt: doc.createdAt, name: doc.documentName, author: doc.author, amount: doc.contractAmount, contractNumber: doc.contractNumber, partnerOrganization: doc.partnerOrganization, reviewedAt: doc.reviewedAt })), department: department.name, period: `${year}–${year + 1} o‘quv yili`, limits: [{ key: 'dgu', label: 'DGU', target: 6, unit: 'ta', completed: count('dgu') }, { key: 'book', label: 'Kitob', target: 3, unit: 'ta', completed: count('book') }, { key: 'monograph', label: 'Monografiya', target: 4, unit: 'ta', completed: count('monograph') }, { key: 'manual', label: 'O‘quv qo‘llanma', target: 4, unit: 'ta', completed: count('manual') }, { key: 'contract', label: 'Xo‘jalik shartnomasi', target: 10000000, unit: 'so‘m', completed: docs.filter(doc => doc.kind === 'contract').reduce((sum, doc) => sum + (doc.contractAmount || 0), 0) }], message: 'Ko‘rsatkichlar tanlangan o‘quv yilida yuklangan va tasdiqlangan hujjatlar sonini ko‘rsatadi. Tasdiqlangan xo‘jalik shartnomalari summalari jamlanadi. Kafedralar ball reytingi qoidalari hali aniqlanmagan.' })
 }))

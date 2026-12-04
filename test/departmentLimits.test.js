@@ -44,3 +44,17 @@ test('limits reject an inactive or missing managed department before reading doc
   assert.equal((await call({ managedDepartment: 'missing' })).status, 403)
   assert.equal(query.mock.calls.length, 0)
 })
+
+test('limits reads teachers without waiting for document results', async t => {
+  let releaseDocuments
+  const docs = new Promise(resolve => { releaseDocuments = resolve })
+  t.mock.method(Department, 'findOne', () => ({ select: async () => ({ _id: 'department', name: 'Kafedra' }) }))
+  t.mock.method(Article, 'find', () => ({ select: () => ({ sort: () => ({ lean: () => docs }) }) }))
+  t.mock.method(Direction, 'find', () => ({ select: async () => [] }))
+  const teachers = t.mock.method(User, 'find', () => ({ select: () => ({ sort: () => ({ lean: async () => [] }) }) }))
+  const pending = call({ managedDepartment: 'department' })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(teachers.mock.calls.length, 1)
+  releaseDocuments([])
+  assert.equal((await pending).status, 200)
+})

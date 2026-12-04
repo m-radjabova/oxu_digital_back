@@ -39,3 +39,17 @@ test('schedule does not expose another department’s teacher', async t => {
   assert.deepEqual(filter.directions.$in, ['direction'])
   assert.equal(lessonQuery.mock.calls.length, 0)
 })
+
+test('staff starts direction lookup while department validation is still pending', async t => {
+  let releaseDepartment
+  const department = new Promise(resolve => { releaseDepartment = resolve })
+  t.mock.method(Department, 'findOne', () => ({ select: () => ({ lean: () => department }) }))
+  const directions = t.mock.method(Direction, 'find', () => ({ select: () => ({ lean: async () => [] }) }))
+  const teachers = t.mock.method(User, 'find', () => { throw new Error('Must validate department before reading staff') })
+  const pending = call('/staff', {})
+  assert.equal(directions.mock.calls.length, 1)
+  assert.deepEqual(directions.mock.calls[0].arguments[0], { department: 'department' })
+  releaseDepartment(null)
+  assert.equal((await pending).status, 403)
+  assert.equal(teachers.mock.calls.length, 0)
+})

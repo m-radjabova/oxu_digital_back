@@ -54,6 +54,14 @@ app.get('/health', (_req, res) => {
 })
 
 app.use(apiLimiter)
+app.use(['/articles', '/research', '/users', '/academic-structure'], (req, res, next) => {
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    res.once('finish', () => {
+      if (res.statusCode < 400) require('./services/researchReports').invalidateResearchReports()
+    })
+  }
+  next()
+})
 app.use('/open-lessons', express.json({ limit: '8mb' }), require('./routes/openLessonRoutes'))
 app.use('/mentorship', require('./routes/mentorshipRoutes'))
 app.use('/workspace', require('./routes/workspaceRoutes'))

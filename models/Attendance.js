@@ -18,4 +18,6 @@ const attendanceSchema = new mongoose.Schema({
 
 attendanceSchema.index({ lesson: 1, date: 1 }, { unique: true })
 
+attendanceSchema.index({ 'entries.student': 1, date: -1 })
+
 module.exports = mongoose.model('Attendance', attendanceSchema)

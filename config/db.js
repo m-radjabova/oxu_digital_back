@@ -35,6 +35,18 @@ async function connectDatabase() {
   })
   console.log('Connected to MongoDB')
 
+  // Old installations enforced a globally unique subject name and code.
+  // Replace only those two legacy indexes; existing subject IDs remain untouched.
+  const Subject = require('../models/Subject')
+  const subjectIndexes = await Subject.collection.indexes().catch(error => { if (error.code === 26) return []; throw error })
+  for (const index of subjectIndexes) {
+    const keys = Object.keys(index.key)
+    if (index.unique && keys.length === 1 && ['name', 'code'].includes(keys[0])) await Subject.collection.dropIndex(index.name)
+  }
+  await Subject.createIndexes()
+  await require('../models/Notification').createIndexes()
+  await require('../models/NbTopic').createIndexes()
+
   const { weekStart, modifiedCount } = await ensureLessonWeeks(Lesson)
   if (modifiedCount) {
     console.log(`${modifiedCount} ta eski dars ${weekStart} haftasiga biriktirildi`)

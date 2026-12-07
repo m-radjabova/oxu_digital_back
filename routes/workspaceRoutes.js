@@ -65,8 +65,16 @@ router.get('/notifications', asyncHandler(async (req, res) => {
     await Notification.deleteMany({ recipient: req.user._id, key: { $regex: '^attendance:' }, createdAt: { $lt: new Date(Date.now() - 30 * 86400000) } })
     if (recorded.size) await Notification.deleteMany({ recipient: req.user._id, key: { $in: [...recorded].map((id) => `attendance:${id}:${today}`) } })
   }
+  await Notification.deleteMany({
+    recipient: req.user._id,
+    readAt: { $ne: null, $lte: new Date(Date.now() - 24 * 60 * 60 * 1000) },
+  })
   const [items, unread] = await Promise.all([Notification.find({ recipient: req.user._id }).sort({ createdAt: -1 }).limit(50).lean(), Notification.countDocuments({ recipient: req.user._id, readAt: null })])
   res.json({ items: items.map(normalizeNotificationLink), unread })
+}))
+router.patch('/notifications/read-all', asyncHandler(async (req, res) => {
+  const result = await Notification.updateMany({ recipient: req.user._id, readAt: null }, { $set: { readAt: new Date() } })
+  res.json({ updated: result.modifiedCount })
 }))
 router.patch('/notifications/:id/read', asyncHandler(async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ message: 'Identifikator noto‘g‘ri.' })

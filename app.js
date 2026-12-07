@@ -47,7 +47,7 @@ app.use(cors({
   maxAge: 86400,
 }))
 app.use(require('./middleware/csrfOrigin')(allowedOrigins))
-app.use((req, res, next) => (req.path === '/articles' && req.method === 'POST') || (req.path.startsWith('/open-lessons/') && req.path.endsWith('/report') && req.method === 'POST') ? next() : express.json({ limit: '20kb' })(req, res, next))
+app.use((req, res, next) => (req.path === '/articles' && req.method === 'POST') || (req.path === '/nb/resources' && req.method === 'POST') || (req.path.startsWith('/open-lessons/') && req.path.endsWith('/report') && req.method === 'POST') ? next() : express.json({ limit: '20kb' })(req, res, next))
 
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok' })
@@ -67,6 +67,7 @@ app.use('/mentorship', require('./routes/mentorshipRoutes'))
 app.use('/workspace', require('./routes/workspaceRoutes'))
 app.use('/research', require('./routes/researchRoutes'))
 app.use('/department-head', require('./routes/departmentHeadRoutes'))
+app.use('/nb', require('./routes/nbRoutes'))
 app.use('/articles', require('./routes/articleRoutes'))
 app.use('/auth', authRoutes)
 app.use('/academic-structure', academicStructureRoutes)

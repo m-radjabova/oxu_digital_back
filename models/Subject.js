@@ -2,10 +2,10 @@ const mongoose = require('mongoose')
 
 const subjectSchema = new mongoose.Schema(
   {
-    name: { type: String, required: true, trim: true, maxlength: 100, unique: true },
+    name: { type: String, required: true, trim: true, maxlength: 100 },
     color: { type: String, default: '#6658d3', match: /^#[0-9a-fA-F]{6}$/ },
     // Fan pasporti. Eski fanlar uchun bu maydonlar ixtiyoriy qoldirilgan.
-    code: { type: String, trim: true, uppercase: true, maxlength: 30, sparse: true, unique: true },
+    code: { type: String, trim: true, uppercase: true, maxlength: 30 },
     direction: { type: mongoose.Schema.Types.ObjectId, ref: 'Direction', default: null },
     course: { type: Number, min: 1, max: 6, default: null },
     semester: { type: Number, min: 1, max: 2, default: null },
@@ -36,5 +36,8 @@ const subjectSchema = new mongoose.Schema(
     },
   },
 )
+
+subjectSchema.index({ name: 1, direction: 1, educationForm: 1, course: 1, semester: 1 }, { unique: true, name: 'subject_variant_name' })
+subjectSchema.index({ code: 1, direction: 1, educationForm: 1, course: 1, semester: 1 }, { unique: true, name: 'subject_variant_code', partialFilterExpression: { code: { $type: 'string' } } })
 
 module.exports = mongoose.model('Subject', subjectSchema)

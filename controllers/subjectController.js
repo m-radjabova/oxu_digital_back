@@ -64,11 +64,12 @@ async function parseSubjectInput(body, { partial = false } = {}) {
   const groupIds = normalizeGroupIds(input.groupIds)
   if (groupIds === null) return { error: 'Guruhlar ro‘yxatini tekshiring.' }
   if (groupIds.length) {
-    const groups = await Group.find({ _id: { $in: groupIds } }).select('_id isActive direction year').lean()
+    const groups = await Group.find({ _id: { $in: groupIds } }).select('_id isActive direction year educationForm').lean()
     if (groups.length !== groupIds.length) return { error: 'Tanlangan guruhlardan biri topilmadi.' }
     if (groups.some((group) => group.isActive === false)) return { error: 'Nofaol guruhga fan biriktirib bo‘lmaydi.' }
     if (groups.some((group) => Number(group.year) !== Number(course))) return { error: 'Fan faqat tanlangan kursdagi guruhlarga biriktirilishi mumkin.' }
     if (directionId && groups.some((group) => group.direction?.toString() !== String(directionId))) return { error: 'Fan faqat tanlangan yo‘nalishdagi guruhlarga biriktirilishi mumkin.' }
+    if (groups.some((group) => (group.educationForm || 'full-time') !== (educationForm || 'full-time'))) return { error: 'Guruh ta’lim shakli fan ta’lim shakliga mos bo‘lishi kerak.' }
   }
 
   const value = {
@@ -97,6 +98,27 @@ async function createSubject(req, res) {
   res.status(201).json(await populateSubject(subject))
 }
 
+async function createSubjectVariants(req, res) {
+  const variants = req.body?.variants
+  if (!Array.isArray(variants) || variants.length < 1 || variants.length > 30) return res.status(400).json({ message: '1 dan 30 tagacha fan variantini kiriting.' })
+  const values = []
+  for (const item of variants) {
+    if (!item.directionId) return res.status(400).json({ message: 'Har bir variant uchun yo‘nalishni tanlang.' })
+    const parsed = await parseSubjectInput({ ...req.body.common, ...item })
+    if (parsed.error) return res.status(400).json({ message: parsed.error })
+    values.push(parsed.value)
+  }
+  const keys = values.map(v => `${v.direction}:${v.educationForm}:${v.course}:${v.semester}`)
+  if (new Set(keys).size !== keys.length) return res.status(400).json({ message: 'Bir xil yo‘nalish, ta’lim shakli, kurs va semestr ikki marta kiritilgan.' })
+  const color = values[0].color || generateSubjectColor(values[0].name, await Subject.distinct('color'))
+  const session = await mongoose.startSession()
+  try {
+    let created
+    await session.withTransaction(async () => { created = await Subject.create(values.map(value => ({ ...value, color: value.color || color })), { session }) })
+    res.status(201).json(await Promise.all(created.map(populateSubject)))
+  } finally { await session.endSession() }
+}
+
 async function updateSubject(req, res) {
   const subject = await Subject.findById(req.params.id)
   if (!subject) return res.status(404).json({ message: 'Fan topilmadi.' })
@@ -122,10 +144,11 @@ async function setSubjectGroups(req, res) {
   if (!subject) return res.status(404).json({ message: 'Fan topilmadi.' })
   const groupIds = normalizeGroupIds(req.body?.groupIds)
   if (groupIds === null) return res.status(400).json({ message: 'Guruhlar ro‘yxatini tekshiring.' })
-  const groups = await Group.find({ _id: { $in: groupIds } }).select('_id isActive direction year').lean()
+  const groups = await Group.find({ _id: { $in: groupIds } }).select('_id isActive direction year educationForm').lean()
   if (groups.length !== groupIds.length || groups.some((group) => group.isActive === false)) return res.status(400).json({ message: 'Faqat mavjud faol guruhlarni tanlang.' })
   if (groups.some((group) => Number(group.year) !== Number(subject.course))) return res.status(400).json({ message: 'Fan faqat o‘z kursidagi guruhlarga biriktirilishi mumkin.' })
   if (subject.direction && groups.some((group) => group.direction?.toString() !== subject.direction.toString())) return res.status(400).json({ message: 'Fan faqat o‘z yo‘nalishidagi guruhlarga biriktirilishi mumkin.' })
+  if (groups.some(group => (group.educationForm || 'full-time') !== (subject.educationForm || 'full-time'))) return res.status(400).json({ message: 'Guruh ta’lim shakli fan ta’lim shakliga mos bo‘lishi kerak.' })
   subject.groups = groupIds
   await subject.save()
   res.json(await populateSubject(subject))
@@ -216,4 +239,4 @@ async function subjectProgressAlerts(_req, res) {
   res.json(alerts)
 }
 
-module.exports = { listSubjects, createSubject, updateSubject, deleteSubject, setSubjectGroups, subjectLoadSummary, subjectProgressAlerts, subjectLoadOverview }
+module.exports = { listSubjects, createSubject, createSubjectVariants, updateSubject, deleteSubject, setSubjectGroups, subjectLoadSummary, subjectProgressAlerts, subjectLoadOverview }

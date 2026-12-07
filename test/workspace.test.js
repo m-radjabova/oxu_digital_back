@@ -20,3 +20,34 @@ test('reading notifications is restricted to the recipient', async (t) => {
   const result = await call(handler('/notifications/:id/read', 'patch'), { user: { _id: user }, params: { id: String(id) } })
   assert.equal(result.status, 404); assert.equal(update.mock.calls[0].arguments[0].recipient, user)
 })
+test('marking all notifications read is limited to the current recipient', async (t) => {
+  const user = new mongoose.Types.ObjectId()
+  const update = t.mock.method(Notification, 'updateMany', async () => ({ modifiedCount: 3 }))
+  const result = await call(handler('/notifications/read-all', 'patch'), { user: { _id: user } })
+  assert.equal(result.data.updated, 3)
+  assert.deepEqual(update.mock.calls[0].arguments[0], { recipient: user, readAt: null })
+  assert.ok(update.mock.calls[0].arguments[1].$set.readAt instanceof Date)
+})
+test('notification listing removes read items older than 24 hours', async (t) => {
+  const user = new mongoose.Types.ObjectId()
+  const remove = t.mock.method(Notification, 'deleteMany', async () => ({ deletedCount: 1 }))
+  t.mock.method(Notification, 'find', () => ({
+    sort() { return this },
+    limit() { return this },
+    lean: async () => [],
+  }))
+  t.mock.method(Notification, 'countDocuments', async () => 0)
+
+  const result = await call(handler('/notifications', 'get'), { user: { _id: user, role: 'admin' } })
+  const filter = remove.mock.calls[0].arguments[0]
+  assert.equal(result.data.items.length, 0)
+  assert.equal(filter.recipient, user)
+  assert.equal(filter.readAt.$ne, null)
+  assert.ok(filter.readAt.$lte instanceof Date)
+  assert.ok(Date.now() - filter.readAt.$lte.getTime() >= 24 * 60 * 60 * 1000)
+})
+test('notification read timestamps have a 24-hour TTL index', () => {
+  const ttlIndex = Notification.schema.indexes().find(([fields]) => fields.readAt === 1)
+  assert.ok(ttlIndex)
+  assert.equal(ttlIndex[1].expireAfterSeconds, 24 * 60 * 60)
+})

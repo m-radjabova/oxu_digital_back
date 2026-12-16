@@ -12,7 +12,9 @@ const schema = new mongoose.Schema({
   subject: String, department: String, faculty: String, groups: [String], lessonType: String,
   date: String, period: Number, startsAt: Date,
   status: { type: String, enum: ['pending', 'permitted', 'report_review', 'approved', 'rejected'], default: 'pending' },
+  reportReviewedAt: { type: Date, default: null },
   decisionNote: { type: String, default: '', maxlength: 1000 },
+  socialLinks: { instagram: { type: String, default: '' }, youtube: { type: String, default: '' }, updatedAt: Date },
   report: { documentName: String, studentCount: Number, videoUrl: String, pdf: { type: Buffer, select: false }, submittedAt: Date },
 }, { timestamps: true })
 module.exports = mongoose.model('OpenLesson', schema)

@@ -273,6 +273,11 @@ async function sendToTeacher(teacherRef, messageText, keyboard = null, signal = 
 async function notifyTeacherLesson({ lesson, action = 'created', oldLesson = null }) {
   const bot = getTelegramBot()
   if (!bot || !lesson) return false
+  const teacherId = (lesson.teacher?._id || lesson.teacher?.id || lesson.teacher)?.toString()
+  if (teacherId) {
+    const teacherUser = await User.findById(teacherId).select('telegramPreferences.lessonImmediate').lean()
+    if (teacherUser?.telegramPreferences?.lessonImmediate === false) return false
+  }
 
   if (action === 'deleted') {
     return sendToTeacher(lesson.teacher, formatDeletedMessage(lesson), null)

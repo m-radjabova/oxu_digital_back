@@ -26,6 +26,7 @@ async function startServer() {
   })
   console.log(`OXU server is running at http://localhost:${port}`)
 
+  const stopSalaryHistory = require('./services/salaryHistory').startSalaryHistory()
   let telegramBot = null
   try {
     telegramBot = await startTelegramBot(app)
@@ -39,6 +40,7 @@ async function startServer() {
   const stop = async (signal) => {
     if (stopping) return
     stopping = true
+    stopSalaryHistory()
     app.locals.telegramLessonRemindersRunning = false
     await Promise.all([stopLessonReminders?.(), stopAttendanceReminders?.()])
     telegramBot?.stop(signal)

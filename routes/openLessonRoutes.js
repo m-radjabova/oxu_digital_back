@@ -12,13 +12,14 @@ const { requireAuth, allowRoles } = require('../middleware/auth')
 const asyncHandler = require('../middleware/asyncHandler')
 const { addDays, getTodayDateKey } = require('../utils/week')
 const { attendanceWindow } = require('../utils/attendanceWindow')
+const { emitRealtime } = require('../utils/realtimeEvents')
 const router = express.Router()
 router.use(requireAuth)
 const teacher = allowRoles('teacher', 'department_head')
 const text = (v, max) => typeof v === 'string' && v.trim().length > 0 && v.trim().length <= max
 router.get('/', asyncHandler(async (req, res) => {
-  if (!['teacher', 'department_head', 'admin'].includes(req.user.role)) return res.sendStatus(403)
-  const filter = req.user.role === 'admin' ? {} : { teacher: req.user._id }
+  if (!['teacher', 'department_head', 'scientific_department'].includes(req.user.role)) return res.sendStatus(403)
+  const filter = req.user.role === 'scientific_department' ? {} : { teacher: req.user._id }
   const rows = await OpenLesson.find(filter).populate('teacher', 'name').sort({ createdAt: -1 }).lean()
   res.json(rows.map(({ _id, ...row }) => ({ ...row, id: String(_id) })))
 }))
@@ -79,22 +80,23 @@ router.post('/:id/report', teacher, asyncHandler(async (req, res) => {
   if (!item) return res.status(400).json({ message: 'Bayonnoma faqat ruxsat berilgan va boshlangan darsga yuboriladi.' })
   res.json({ message: 'Bayonnoma yuborildi.' })
 }))
-router.patch('/:id/decision', allowRoles('admin'), asyncHandler(async (req, res) => {
+router.patch('/:id/decision', allowRoles('scientific_department'), asyncHandler(async (req, res) => {
   const { action, note = '' } = req.body
   if (!['approve', 'reject'].includes(action) || typeof note !== 'string' || note.length > 1000 || (action === 'reject' && !note.trim())) return res.status(400).json({ message: 'Qaror va rad etish sababini kiriting.' })
   const item = await OpenLesson.findById(req.params.id)
   if (!item || !['pending', 'report_review'].includes(item.status)) return res.status(400).json({ message: 'Bu ariza hozir ko‘rib chiqilmaydi.' })
   const reportStage = item.status === 'report_review'
-  const updated = await OpenLesson.findOneAndUpdate({ _id: item._id, status: item.status }, { $set: { status: action === 'approve' ? (reportStage ? 'approved' : 'permitted') : (reportStage ? 'permitted' : 'rejected'), decisionNote: note.trim() } }, { new: true })
+  const updated = await OpenLesson.findOneAndUpdate({ _id: item._id, status: item.status }, { $set: { status: action === 'approve' ? (reportStage ? 'approved' : 'permitted') : (reportStage ? 'permitted' : 'rejected'), decisionNote: note.trim(), ...(reportStage && action === 'approve' ? { reportReviewedAt: new Date() } : {}) } }, { new: true })
   if (!updated) return res.status(409).json({ message: 'Ariza holati o‘zgargan. Sahifani yangilang.' })
   const title = reportStage ? (action === 'approve' ? 'Bayonnoma tasdiqlandi' : 'Bayonnoma qaytarildi') : (action === 'approve' ? 'Darsga ruxsat berildi' : 'Dars e’loni rad etildi')
+  if (reportStage && action === 'approve') emitRealtime(req, ['role:scientific_department', `user:${updated.teacher}`], { type: 'salary:changed' })
   void Notification.create({ recipient: updated.teacher, title, message: `${updated.subject} · ${updated.date}${updated.decisionNote ? ` — ${updated.decisionNote}` : ''}`, link: '/teacher/open-lessons' }).catch(error => console.error('[Notification] Open lesson:', error.message))
   void notifyOpenLessonDecision(updated, { action, reportStage }).catch(error => console.error('[Telegram] Open lesson:', error.message))
   res.json({ message: 'Qaror saqlandi.' })
 }))
 router.get('/:id/file', asyncHandler(async (req, res) => {
-  if (!['admin', 'teacher', 'department_head'].includes(req.user.role)) return res.sendStatus(403)
-  const item = await OpenLesson.findOne({ _id: req.params.id, ...(req.user.role === 'admin' ? {} : { teacher: req.user._id }) }).select('+report.pdf').populate('teacher', 'name')
+  if (!['scientific_department', 'teacher', 'department_head'].includes(req.user.role)) return res.sendStatus(403)
+  const item = await OpenLesson.findOne({ _id: req.params.id, ...(req.user.role === 'scientific_department' ? {} : { teacher: req.user._id }) }).select('+report.pdf').populate('teacher', 'name')
   if (!item?.report?.pdf) return res.status(404).json({ message: 'Fayl topilmadi.' })
   const filename = downloadFilename([item.report.documentName || 'Bayonnoma', item.teacher?.name, item.groups?.join(', '), item.subject, item.date], 'pdf')
   res.attachment(filename).set('X-Content-Type-Options', 'nosniff').send(item.report.pdf)

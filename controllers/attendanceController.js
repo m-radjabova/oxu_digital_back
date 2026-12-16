@@ -9,7 +9,7 @@ const { attendanceWindow, attendanceWindowMessage } = require('../utils/attendan
 
 async function getTeacherLesson(lessonId, teacherId) {
   return Lesson.findOne({ _id: lessonId, teacher: teacherId })
-    .populate('groups', 'name')
+    .populate('groups', 'name year educationForm admissionYear')
     .populate('subject', 'name color')
     .populate('teacher', 'name email')
 }
@@ -17,7 +17,7 @@ async function getTeacherLesson(lessonId, teacherId) {
 async function getRoster(groupIds) {
   return User.find({ group: { $in: groupIds }, role: 'student', isActive: true })
     .select('name email group')
-    .populate('group', 'name')
+    .populate('group', 'name year educationForm admissionYear')
     .sort({ name: 1 })
     .lean()
 }
@@ -27,9 +27,10 @@ function publicLesson(lesson) {
     id: lesson._id.toString(),
     dayOfWeek: lesson.dayOfWeek,
     period: lesson.period,
+    isSubstitution: Boolean(lesson.substitution?.originalTeacher),
     room: lesson.room,
     type: lesson.type,
-    groups: lesson.groups.map((group) => ({ id: group._id.toString(), name: group.name })),
+    groups: lesson.groups.map((group) => ({ id: group._id.toString(), name: group.name, educationForm: group.educationForm, admissionYear: group.admissionYear })),
     subject: { id: lesson.subject._id.toString(), name: lesson.subject.name },
   }
 }
@@ -75,7 +76,7 @@ async function getMyAttendance(req, res) {
       path: 'lesson',
       select: 'dayOfWeek period room groups subject type',
       populate: [
-        { path: 'groups', select: 'name' },
+        { path: 'groups', select: 'name year educationForm admissionYear' },
         { path: 'subject', select: 'name color' },
       ],
     })
@@ -105,7 +106,7 @@ async function getLessonAttendance(req, res) {
   res.json({
     lesson: publicLesson(lesson),
     date: req.query.date,
-    students: students.map(({ _id, name, email, group }) => ({ id: _id.toString(), name, email, group: group ? { id: group._id.toString(), name: group.name } : null })),
+    students: students.map(({ _id, name, email, group }) => ({ id: _id.toString(), name, email, group: group ? { id: group._id.toString(), name: group.name, educationForm: group.educationForm, admissionYear: group.admissionYear } : null })),
     attendance: publicAttendance(attendance),
     previousAttendance: publicAttendance(previousAttendance),
   })
@@ -121,7 +122,7 @@ async function takeAttendance(req, res) {
     return res.status(400).json({ message: 'Tanlangan sana bu darsning haftasi va kuniga mos emas.' })
   }
 
-  if (!attendanceWindow(req.body.date, lesson.period)?.open) return res.status(403).json({ message: attendanceWindowMessage(req.body.date, lesson.period) })
+  if (lesson.substitution?.originalTeacher ? req.body.date !== require('../utils/week').getTodayDateKey() : !attendanceWindow(req.body.date, lesson.period)?.open) return res.status(403).json({ message: lesson.substitution?.originalTeacher ? 'O‘rinbosarlik davomati faqat dars kuni ochiladi.' : attendanceWindowMessage(req.body.date, lesson.period) })
   const students = await getRoster(lesson.groups.map((group) => group._id))
   if (!students.length) return res.status(400).json({ message: 'Guruhda faol talaba yo‘q.' })
 
@@ -129,7 +130,7 @@ async function takeAttendance(req, res) {
   if (result.error) return res.status(400).json({ message: result.error })
   if (req.body.note !== undefined && (typeof req.body.note !== 'string' || req.body.note.length > 1000)) return res.status(400).json({ message: 'Izoh 1000 belgidan oshmasin.' })
 
-  if (!attendanceWindow(req.body.date, lesson.period)?.open) return res.status(403).json({ message: attendanceWindowMessage(req.body.date, lesson.period) })
+  if (lesson.substitution?.originalTeacher ? req.body.date !== require('../utils/week').getTodayDateKey() : !attendanceWindow(req.body.date, lesson.period)?.open) return res.status(403).json({ message: lesson.substitution?.originalTeacher ? 'O‘rinbosarlik davomati faqat dars kuni ochiladi.' : attendanceWindowMessage(req.body.date, lesson.period) })
   try {
     const attendance = await Attendance.create({
       lesson: lesson._id,

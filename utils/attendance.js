@@ -59,7 +59,7 @@ function mapStudentAttendance(records, studentId) {
         dayOfWeek: lesson.dayOfWeek,
         period: lesson.period,
         room: lesson.room || '',
-        group: { name: lesson.groups.map((group) => group.name).join(', ') },
+        group: { name: lesson.groups.map((group) => [group.name, ({ 'full-time': 'Kunduzgi', evening: 'Kechki', 'part-time': 'Sirtqi' })[group.educationForm], group.admissionYear].filter(Boolean).join(' · ')).join(', ') },
         subject: { name: lesson.subject.name, color: lesson.subject.color },
       },
     })

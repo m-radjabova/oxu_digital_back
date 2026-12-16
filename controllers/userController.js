@@ -14,7 +14,9 @@ const { parsePagination } = require('../utils/pagination')
 const { resolveDirectionScope } = require('../utils/academicStructure')
 const { disconnectRealtimeUser } = require('../utils/realtimeEvents')
 
-const MANAGED_ROLES = ['teacher', 'student', 'department_head']
+const MANAGED_ROLES = ['teacher', 'student', 'department_head', 'scientific_department']
+const { positions, lockCatalog } = require('../services/academicPositions')
+const { validateTeacherQuota } = require('../services/teacherQuota')
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 async function findManagedUser(id) {
@@ -51,7 +53,7 @@ function publicUserWithSubjects(user, subjectMap) {
   const directionIds = (user.directions || []).map((direction) =>
     direction._id ? direction._id.toString() : direction.toString(),
   )
-  return { ...base, subjectIds: subjectIds ? Array.from(subjectIds) : [], directionIds, employmentShare: user.employmentShare ?? null }
+  return { ...base, subjectIds: subjectIds ? Array.from(subjectIds) : [], directionIds, employmentShare: user.employmentShare ?? null, academicPosition: user.academicPosition ?? null }
 }
 
 // Hisob yaratishda tanlangan fanlar ro‘yxatini tekshiradi.
@@ -139,7 +141,7 @@ async function listUsers(req, res) {
     const total = await User.countDocuments(filter)
     const totalPages = Math.ceil(total / limit)
     const users = await User.find(filter)
-      .populate('group', 'name')
+      .populate('group', 'name year educationForm admissionYear')
       .populate('directions', 'name department')
       .sort({ name: 1 })
       .skip((page - 1) * limit)
@@ -156,14 +158,14 @@ async function listUsers(req, res) {
   }
 
   if (structureScope && !structureScope.directionIds.length) return res.json([])
-  const users = await User.find(filter).populate('group', 'name').sort({ name: 1 })
+  const users = await User.find(filter).populate('group', 'name year educationForm admissionYear').sort({ name: 1 })
   await User.populate(users, { path: 'directions', select: 'name department' })
   const subjectMap = await buildTeacherSubjectMap(users)
   res.json(users.map((user) => publicUserWithSubjects(user, subjectMap)))
 }
 
 async function createUser(req, res) {
-  const { name, email, password, role, groupId, subjectIds, directionIds, managedDepartmentId, employmentShare } = req.body || {}
+  const { name, email, password, role, groupId, subjectIds, directionIds, managedDepartmentId, employmentShare, academicPosition } = req.body || {}
   if (
     typeof name !== 'string' || !name.trim() ||
     typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ||
@@ -175,7 +177,9 @@ async function createUser(req, res) {
     })
   }
 
-  if (employmentShare !== undefined && employmentShare !== null && (typeof employmentShare !== 'number' || !Number.isFinite(employmentShare) || employmentShare < 0)) return res.status(400).json({ message: 'Shtat hissasi manfiy bo‘lmagan son bo‘lishi kerak.' })
+  if (employmentShare !== undefined && employmentShare !== null && (typeof employmentShare !== 'number' || !Number.isFinite(employmentShare) || employmentShare < 0)) return res.status(400).json({ message: 'Ish hissasi manfiy bo‘lmagan son bo‘lishi kerak.' })
+
+  if (academicPosition != null && !(await positions()).some(item => item.value === academicPosition)) return res.status(400).json({ message: 'O‘qituvchi lavozimi noto‘g‘ri.' })
 
   let group = null
   if (role === 'student') {
@@ -213,11 +217,12 @@ async function createUser(req, res) {
     role,
     managedDepartment: managedDepartment?._id || null,
     employmentShare: role === 'student' ? null : (employmentShare ?? null),
+    academicPosition: role === 'student' ? null : (academicPosition ?? null),
     group: group?._id || null,
     subjects,
     directions,
   })
-  await user.populate('group', 'name')
+  await user.populate('group', 'name year educationForm admissionYear')
   await user.populate('directions', 'name department')
   res.status(201).json(publicUserWithSubjects(user, new Map()))
 }
@@ -228,7 +233,7 @@ async function updateUser(req, res) {
   const previousRole = user.role
   const previousGroupId = user.group?.toString() || ''
 
-  const { name, email, password, role, groupId, subjectIds, directionIds, managedDepartmentId, employmentShare } = req.body || {}
+  const { name, email, password, role, groupId, subjectIds, directionIds, managedDepartmentId, employmentShare, academicPosition } = req.body || {}
   const trimmedName = typeof name === 'string' ? name.trim() : ''
   const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : ''
   const hasNewPassword = typeof password === 'string' && password.length > 0
@@ -244,7 +249,9 @@ async function updateUser(req, res) {
     })
   }
 
-  if (employmentShare !== undefined && employmentShare !== null && (typeof employmentShare !== 'number' || !Number.isFinite(employmentShare) || employmentShare < 0)) return res.status(400).json({ message: 'Shtat hissasi manfiy bo‘lmagan son bo‘lishi kerak.' })
+  if (employmentShare !== undefined && employmentShare !== null && (typeof employmentShare !== 'number' || !Number.isFinite(employmentShare) || employmentShare < 0)) return res.status(400).json({ message: 'Ish hissasi manfiy bo‘lmagan son bo‘lishi kerak.' })
+
+  if (academicPosition != null && !(await positions()).some(item => item.value === academicPosition)) return res.status(400).json({ message: 'O‘qituvchi lavozimi noto‘g‘ri.' })
 
   let group = null
   if (role === 'student') {
@@ -284,7 +291,7 @@ async function updateUser(req, res) {
   }
 
   // Rol o‘zgarsa, o‘qituvchiga tegishli jadval ma’lumotlari yangi rolga mos bo‘lmay qoladi.
-  if (['teacher', 'department_head'].includes(user.role) && role === 'student') {
+  if (['teacher', 'department_head'].includes(user.role) && !['teacher', 'department_head'].includes(role)) {
     await removeTeacherSchedule(user._id)
     await TelegramLinkCode.deleteMany({ user: user._id })
   }
@@ -295,18 +302,31 @@ async function updateUser(req, res) {
   user.managedDepartment = managedDepartment?._id || null
   if (role === 'student') user.employmentShare = null
   else if (employmentShare !== undefined) user.employmentShare = employmentShare
+  if (role === 'student') user.academicPosition = null
+  else if (academicPosition !== undefined) user.academicPosition = academicPosition
   user.group = group ? group._id : null
-  user.subjects = role !== 'student' ? (subjects || user.subjects || []) : []
-  user.directions = role !== 'student' ? (directions || user.directions || []) : []
+  user.subjects = ['teacher', 'department_head'].includes(role) ? (subjects || user.subjects || []) : []
+  user.directions = ['teacher', 'department_head'].includes(role) ? (directions || user.directions || []) : []
   if (hasNewPassword) {
     user.password = await bcrypt.hash(password, 12)
     user.tokenVersion = (user.tokenVersion || 0) + 1
   }
-  await user.save()
+  const session = await mongoose.startSession()
+  try {
+    await session.withTransaction(async () => {
+      const catalog = await lockCatalog(session)
+      if (['teacher', 'department_head'].includes(user.role)) await validateTeacherQuota({ teacher: user, items: catalog.items, session })
+      await user.save({ session })
+    })
+  } catch (error) {
+    if (error.code === 'TEACHER_QUOTA') return res.status(409).json({ message: error.message })
+    throw error
+  } finally { await session.endSession() }
+  require('../utils/realtimeEvents').emitRealtime(req, ['role:admin', `user:${user._id}`], { type: 'employment:changed' })
   if (hasNewPassword || previousRole !== user.role || previousGroupId !== (user.group?.toString() || '')) {
     disconnectRealtimeUser(req, user._id)
   }
-  await user.populate('group', 'name')
+  await user.populate('group', 'name year educationForm admissionYear')
   await user.populate('directions', 'name department')
   res.json(publicUserWithSubjects(user, new Map()))
 }
@@ -324,7 +344,7 @@ async function setUserStatus(req, res) {
   user.isActive = isActive
   await user.save()
   if (!isActive) disconnectRealtimeUser(req, user._id)
-  await user.populate('group', 'name')
+  await user.populate('group', 'name year educationForm admissionYear')
   res.json(publicUser(user))
 }
 

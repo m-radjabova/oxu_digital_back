@@ -1,10 +1,14 @@
 const { notifyLessonChange } = require('../services/workspaceNotification')
 const mongoose = require('mongoose')
+const { lockCatalog } = require('../services/academicPositions')
+const { validateLessonQuota } = require('../services/teacherQuota')
 const Room = require('../models/Room')
+const Attendance = require('../models/Attendance')
 const Group = require('../models/Group')
 const Lesson = require('../models/Lesson')
 const Subject = require('../models/Subject')
 const TeacherAvailability = require('../models/TeacherAvailability')
+const CalendarEvent = require('../models/CalendarEvent')
 const User = require('../models/User')
 const { notifyTeacherLesson } = require('../services/telegramNotification')
 const { canTeachSubject } = require('../utils/teacherSubjects')
@@ -14,12 +18,14 @@ const { resolveDirectionScope } = require('../utils/academicStructure')
 const { emitRealtime, lessonChangedEvent, roomsForLessons } = require('../utils/realtimeEvents')
 const { ACADEMIC_HOURS_PER_PAIR, PAIR_DURATION_MINUTES, reserveHours, releaseHours } = require('../utils/academicLoad')
 const { validateGroupSchedule } = require('../utils/groupSchedule')
+const ChangeHistory = require('../models/ChangeHistory')
 
 async function populateLesson(query) {
   const result = await query
-    .populate('groups', 'name')
+    .populate('groups', 'name year educationForm admissionYear')
     .populate('subject', 'name color')
     .populate('teacher', 'name email telegramId')
+    .populate('substitution.originalTeacher', 'name email')
     .populate({ path: 'roomId', select: 'number building kind', populate: { path: 'building', select: 'name' } })
   const lessons = Array.isArray(result) ? result : [result]
   for (const lesson of lessons) {
@@ -262,6 +268,9 @@ async function createLesson(req, res) {
     let lesson
     try {
       await session.withTransaction(async () => {
+        const catalog = await lockCatalog(session)
+        await validateCalendarConflict(result.value, session)
+        await validateLessonQuota({ lesson: result.value, items: catalog.items, session })
         await validateGroupSchedule({ newLesson: result.value, session })
         await reserveHours({ subject: result.subject, groupIds: result.value.groups, type: result.value.type, session })
         lesson = await Lesson.create([result.value], { session }).then(([item]) => item)
@@ -281,19 +290,73 @@ async function createLesson(req, res) {
     notifyTeacherLesson({ lesson: populated, action: 'created' }).catch((notifyError) => {
       console.error('[LessonController] Telegram notification failed:', notifyError.message)
     })
+    void ChangeHistory.create({
+      entityType: 'lesson',
+      entityId: lesson._id,
+      actor: req.user._id,
+      action: 'created',
+      changes: [{ field: 'slot', from: null, to: `${populated.dayOfWeek}-kun, ${populated.period}-para` }, { field: 'room', from: null, to: populated.room || '' }],
+    }).catch((error) => console.error('[ChangeHistory]', error.message))
 
     res.status(201).json(populated)
   } catch (error) {
-    if (error?.code === 'GROUP_SCHEDULE_GAP' || subjectHoursMessage(error)) return res.status(409).json({ message: error.message })
+    if (error?.code === 'EVENT_CONFLICT' || error?.code === 'TEACHER_QUOTA' || error?.code === 'GROUP_SCHEDULE_GAP' || subjectHoursMessage(error)) return res.status(409).json({ message: error.message })
     if (isDuplicateRoomError(error)) return res.status(409).json({ message: duplicateRoomMessage(result.value.room) })
     if (isDuplicateSlotError(error)) return res.status(409).json({ message: duplicateSlotMessage() })
     throw error
   }
 }
 
+async function validateCalendarConflict(lesson, session) {
+  if (await CalendarEvent.exists({ owner: lesson.teacher, date: addDays(lesson.weekStart, lesson.dayOfWeek - 1), period: lesson.period }).session(session)) {
+    const error = new Error('O‘qituvchining bu parada tadbiri bor. Boshqa vaqt yoki o‘qituvchini tanlang.')
+    error.code = 'EVENT_CONFLICT'
+    throw error
+  }
+}
+
+async function substituteLesson(req, res) {
+  const { teacherId, reason } = req.body || {}
+  if (!mongoose.isValidObjectId(req.params.id) || !mongoose.isValidObjectId(teacherId) || typeof reason !== 'string' || !reason.trim() || reason.trim().length > 1000) return res.status(400).json({ message: 'O‘rinbosar va sababni kiriting.' })
+  const lesson = await Lesson.findById(req.params.id).lean()
+  if (!lesson) return res.status(404).json({ message: 'Dars topilmadi.' })
+  if (lesson.status !== 'planned' || lesson.substitution?.originalTeacher || addDays(lesson.weekStart, lesson.dayOfWeek - 1) <= getTodayDateKey() || String(lesson.teacher) === teacherId) return res.status(409).json({ message: 'Darsni almashtirish faqat kelgusi kundagi, hali almashtirilmagan rejalashtirilgan dars uchun mumkin.' })
+  const [teacher, clash, unavailable, attendance] = await Promise.all([
+    User.findById(teacherId).select('role isActive subjects').lean(),
+    Lesson.exists({ teacher: teacherId, weekStart: lesson.weekStart, dayOfWeek: lesson.dayOfWeek, period: lesson.period, _id: { $ne: lesson._id } }),
+    TeacherAvailability.exists({ teacher: teacherId, weekStart: lesson.weekStart, dayOfWeek: lesson.dayOfWeek, period: lesson.period }),
+    Attendance.exists({ lesson: lesson._id }),
+  ])
+  if (!teacher || !['teacher', 'department_head'].includes(teacher.role) || teacher.isActive === false || !canTeachSubject(teacher.subjects || [], lesson.subject)) return res.status(400).json({ message: 'Faol va ushbu fanga biriktirilgan o‘qituvchini tanlang.' })
+  if (clash || unavailable) return res.status(409).json({ message: 'O‘rinbosar bu vaqtda band.' })
+  if (attendance) return res.status(409).json({ message: 'Davomati olingan dars o‘qituvchisini almashtirib bo‘lmaydi.' })
+  try {
+    const session = await mongoose.startSession()
+    let updated
+    try { await session.withTransaction(async () => {
+      await lockCatalog(session)
+      await validateCalendarConflict({ ...lesson, teacher: teacherId }, session)
+      updated = await Lesson.findOneAndUpdate({ _id: lesson._id, teacher: lesson.teacher, status: 'planned', 'substitution.originalTeacher': { $exists: false } }, { $set: { teacher: teacherId, substitution: { originalTeacher: lesson.teacher, reason: reason.trim(), assignedBy: req.user._id, assignedAt: new Date() } } }, { new: true, runValidators: true, session })
+    }) } finally { await session.endSession() }
+    if (!updated) return res.status(409).json({ message: 'Dars o‘zgargan. Jadvalni yangilang.' })
+    const populated = await populateLesson(Lesson.findById(updated._id))
+    emitRealtime(req, roomsForLessons([lesson, populated]), lessonChangedEvent(updated._id, [lesson, populated], 'updated'))
+    void ChangeHistory.create({
+      entityType: 'lesson',
+      entityId: updated._id,
+      actor: req.user._id,
+      action: 'substituted',
+      changes: [{ field: 'teacher', from: String(lesson.teacher), to: teacherId }],
+      note: reason.trim(),
+    }).catch((error) => console.error('[ChangeHistory]', error.message))
+    res.json(populated)
+  } catch (error) { if (error.code === 'EVENT_CONFLICT') return res.status(409).json({ message: error.message }); if (error.code === 11000) return res.status(409).json({ message: 'O‘rinbosarning bu vaqtda boshqa darsi bor.' }); throw error }
+}
+
 async function updateLesson(req, res) {
   const existingLesson = await populateLesson(Lesson.findById(req.params.id))
   if (!existingLesson) return res.status(404).json({ message: 'Dars topilmadi.' })
+  if (existingLesson.substitution?.originalTeacher) return res.status(409).json({ message: 'O‘qituvchisi almashtirilgan darsni bu shaklda o‘zgartirib bo‘lmaydi.' })
 
   const result = await validateLessonFields(req.body, req.params.id)
   if (result.error) return res.status(400).json({ message: result.error })
@@ -304,6 +367,9 @@ async function updateLesson(req, res) {
     let lesson
     try {
       await session.withTransaction(async () => {
+        const catalog = await lockCatalog(session)
+        await validateCalendarConflict(result.value, session)
+        await validateLessonQuota({ lesson: result.value, excludeId: req.params.id, items: catalog.items, session })
         const rawExisting = await Lesson.findById(req.params.id).session(session)
         if (!rawExisting) throw new Error('Dars topilmadi.')
         await validateGroupSchedule({ oldLesson: rawExisting, newLesson: result.value, session })
@@ -333,10 +399,20 @@ async function updateLesson(req, res) {
     }).catch((notifyError) => {
       console.error('[LessonController] Telegram notification failed:', notifyError.message)
     })
+    void ChangeHistory.create({
+      entityType: 'lesson',
+      entityId: lesson._id,
+      actor: req.user._id,
+      action: 'updated',
+      changes: [
+        { field: 'slot', from: `${existingLesson.dayOfWeek}-kun, ${existingLesson.period}-para`, to: `${populated.dayOfWeek}-kun, ${populated.period}-para` },
+        { field: 'room', from: existingLesson.room || '', to: populated.room || '' },
+      ],
+    }).catch((error) => console.error('[ChangeHistory]', error.message))
 
     res.json(populated)
   } catch (error) {
-    if (error?.code === 'GROUP_SCHEDULE_GAP' || subjectHoursMessage(error)) return res.status(409).json({ message: error.message })
+    if (error?.code === 'EVENT_CONFLICT' || error?.code === 'TEACHER_QUOTA' || error?.code === 'GROUP_SCHEDULE_GAP' || subjectHoursMessage(error)) return res.status(409).json({ message: error.message })
     if (isDuplicateRoomError(error)) return res.status(409).json({ message: duplicateRoomMessage(result.value.room) })
     if (isDuplicateSlotError(error)) return res.status(409).json({ message: duplicateSlotMessage() })
     throw error
@@ -376,8 +452,133 @@ async function deleteLesson(req, res) {
   }).catch((notifyError) => {
     console.error('[LessonController] Telegram notification failed:', notifyError.message)
   })
+  void ChangeHistory.create({
+    entityType: 'lesson',
+    entityId: existingLesson._id,
+    actor: req.user._id,
+    action: 'deleted',
+    changes: [{ field: 'slot', from: `${existingLesson.dayOfWeek}-kun, ${existingLesson.period}-para`, to: null }],
+  }).catch((error) => console.error('[ChangeHistory]', error.message))
 
   res.status(204).end()
 }
 
-module.exports = { listLessons, createLesson, updateLesson, deleteLesson }
+async function suggestLessonSlots(req, res) {
+  const { groupIds: rawGroupIds, subjectId, teacherId, weekStart: rawWeekStart, period: rawPeriod, dayOfWeek: rawDayOfWeek, type = 'lecture', excludeLessonId } = req.query
+  const groupIds = typeof rawGroupIds === 'string'
+    ? [...new Set(rawGroupIds.split(',').filter(Boolean))]
+    : []
+  if (
+    groupIds.length < 1 ||
+    groupIds.length > MAX_LECTURE_GROUPS ||
+    groupIds.some((groupId) => !mongoose.isValidObjectId(groupId)) ||
+    !mongoose.isValidObjectId(subjectId) ||
+    !mongoose.isValidObjectId(teacherId) ||
+    !['lecture', 'practice', 'lab'].includes(type)
+  ) {
+    return res.status(400).json({ message: 'Fanni, guruhlarni, o‘qituvchini va dars turini to‘g‘ri kiriting.' })
+  }
+  if (type !== 'lecture' && groupIds.length !== 1) {
+    return res.status(400).json({ message: 'Amaliyot va laboratoriya uchun bitta guruh tanlang.' })
+  }
+
+  const baseWeek = typeof rawWeekStart === 'string' && rawWeekStart ? getWeekStart(rawWeekStart) : getWeekStart(getTodayDateKey())
+  if (!baseWeek) return res.status(400).json({ message: 'Hafta sanasi noto‘g‘ri.' })
+  const preferredDay = Number(rawDayOfWeek)
+  const preferredPeriod = Number(rawPeriod)
+
+  const [subject, teacher, groups, studentCount] = await Promise.all([
+    Subject.findById(subjectId).select('groups').lean(),
+    User.findById(teacherId).select('role isActive subjects').lean(),
+    Group.find({ _id: { $in: groupIds } }).select('isActive').lean(),
+    User.countDocuments({ role: 'student', isActive: true, group: { $in: groupIds } }),
+  ])
+  const assignedGroups = new Set((subject?.groups || []).map((groupId) => String(groupId)))
+  if (
+    !subject ||
+    !teacher ||
+    !['teacher', 'department_head'].includes(teacher.role) ||
+    teacher.isActive === false ||
+    !canTeachSubject(teacher.subjects || [], subjectId) ||
+    groups.length !== groupIds.length ||
+    groups.some((group) => group.isActive === false) ||
+    groupIds.some((groupId) => !assignedGroups.has(groupId))
+  ) {
+    return res.status(400).json({ message: 'Tanlangan fan, guruh yoki o‘qituvchi bir-biriga mos emas.' })
+  }
+
+  const candidateWeeks = [baseWeek]
+  if (excludeLessonId) candidateWeeks.push(getWeekStart(addDays(baseWeek, 7)))
+  for (let weekOffset = 1; weekOffset <= 2 && candidateWeeks.length < 3; weekOffset++) {
+    candidateWeeks.push(getWeekStart(addDays(baseWeek, weekOffset * 7)))
+  }
+
+  const rooms = await Room.find({ isActive: true })
+    .populate('building', 'name isActive')
+    .select('number building kind capacity')
+    .lean()
+  const suitableRooms = rooms.filter((room) =>
+    room.building?.isActive !== false &&
+    room.capacity >= studentCount &&
+    (room.kind === 'multi' || (type === 'lab' ? room.kind === 'laboratory' : room.kind !== 'laboratory'))
+  )
+  if (!suitableRooms.length) return res.json([])
+
+  const slots = []
+  for (const weekStart of candidateWeeks) {
+    for (let dayOffset = 0; dayOffset < 6; dayOffset++) {
+      const day = preferredDay >= 1 && preferredDay <= 6
+        ? ((preferredDay - 1 + dayOffset) % 6) + 1
+        : dayOffset + 1
+      for (let periodOffset = 0; periodOffset < 8; periodOffset++) {
+        const period = preferredPeriod >= 1 && preferredPeriod <= 8
+          ? ((preferredPeriod - 1 + periodOffset) % 8) + 1
+          : periodOffset + 1
+        slots.push({ weekStart, dayOfWeek: day, period })
+      }
+    }
+  }
+
+  const todayKey = getTodayDateKey()
+  const suggestions = []
+  for (const slot of slots) {
+    if (suggestions.length >= 3) break
+    const dateKey = addDays(slot.weekStart, slot.dayOfWeek - 1)
+    if (!dateKey || dateKey <= todayKey) continue
+    const slotFilter = { weekStart: slot.weekStart, dayOfWeek: slot.dayOfWeek, period: slot.period }
+    if (mongoose.isValidObjectId(excludeLessonId)) slotFilter._id = { $ne: excludeLessonId }
+    const [teacherClash, groupClash, unavailable, eventClash] = await Promise.all([
+      Lesson.exists({ ...slotFilter, teacher: teacherId }),
+      Lesson.exists({ ...slotFilter, groups: { $in: groupIds } }),
+      TeacherAvailability.exists({ teacher: teacherId, ...slotFilter }),
+      CalendarEvent.exists({ owner: teacherId, date: dateKey, period: slot.period }),
+    ])
+    if (teacherClash || groupClash || unavailable || eventClash) continue
+
+    let availableRoom = null
+    for (const room of suitableRooms) {
+      const roomKey = normalizeRoomKey(formatRoomName(room.building.name, room.number))
+      const [roomIdClash, roomNameClash] = await Promise.all([
+        Lesson.exists({ ...slotFilter, roomId: room._id }),
+        Lesson.exists({ ...slotFilter, $or: [{ roomKey }, { room: roomMatchPattern(roomKey) }] }),
+      ])
+      if (!roomIdClash && !roomNameClash) {
+        availableRoom = { id: String(room._id), name: formatRoomName(room.building.name, room.number), capacity: room.capacity }
+        break
+      }
+    }
+    if (!availableRoom) continue
+
+    suggestions.push({
+      weekStart: slot.weekStart,
+      dayOfWeek: slot.dayOfWeek,
+      period: slot.period,
+      date: dateKey,
+      room: availableRoom,
+    })
+  }
+
+  res.json({ items: suggestions })
+}
+
+module.exports = { substituteLesson, listLessons, createLesson, updateLesson, deleteLesson, suggestLessonSlots }

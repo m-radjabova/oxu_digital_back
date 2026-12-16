@@ -17,6 +17,33 @@ function getTelegramStatus(req, res) {
       minutesBefore: LESSON_REMINDER_MINUTES,
       timeZone: REMINDER_TIME_ZONE,
     },
+    preferences: {
+      lessonImmediate: req.user.telegramPreferences?.lessonImmediate !== false,
+      salaryDaily: req.user.telegramPreferences?.salaryDaily !== false,
+      researchDaily: req.user.telegramPreferences?.researchDaily !== false,
+    },
+  })
+}
+
+async function updateTelegramPreferences(req, res) {
+  const preferences = req.body?.preferences || req.body || {}
+  for (const key of ['lessonImmediate', 'salaryDaily', 'researchDaily']) {
+    if (preferences[key] !== undefined && typeof preferences[key] !== 'boolean') {
+      return res.status(400).json({ message: 'Xabarnoma sozlamalari noto‘g‘ri.' })
+    }
+  }
+  const update = {}
+  for (const key of ['lessonImmediate', 'salaryDaily', 'researchDaily']) {
+    if (typeof preferences[key] === 'boolean') update[`telegramPreferences.${key}`] = preferences[key]
+  }
+  if (Object.keys(update).length) await User.updateOne({ _id: req.user._id }, { $set: update })
+  const user = await User.findById(req.user._id).select('telegramPreferences').lean()
+  res.json({
+    preferences: {
+      lessonImmediate: user?.telegramPreferences?.lessonImmediate !== false,
+      salaryDaily: user?.telegramPreferences?.salaryDaily !== false,
+      researchDaily: user?.telegramPreferences?.researchDaily !== false,
+    },
   })
 }
 
@@ -42,4 +69,4 @@ async function unlinkTelegram(req, res) {
   res.status(204).end()
 }
 
-module.exports = { createLinkCode, getTelegramStatus, unlinkTelegram }
+module.exports = { createLinkCode, getTelegramStatus, unlinkTelegram, updateTelegramPreferences }

@@ -5,6 +5,9 @@ const { updateUser } = require('../controllers/userController')
 
 function response() { return { code: 200, status(code) { this.code = code; return this }, json(data) { this.body = data; return this } } }
 test('admin can update a teacher’s employment share and invalid values are rejected', async t => {
+  t.mock.method(require('mongoose'), 'startSession', async () => ({ withTransaction: async fn => fn(), endSession: async () => {} }))
+  t.mock.method(require('../models/AcademicPositionCatalog'), 'findOneAndUpdate', async () => ({ items: [] }))
+  t.mock.method(require('../models/Lesson'), 'find', () => ({ select() { return this }, session() { return this }, lean: async () => [] }))
   const user = { _id: '507f1f77bcf86cd799439011', role: 'teacher', name: 'Teacher', email: 't@example.com', directions: ['direction'], subjects: [], isActive: true, async save() {}, async populate() {} }
   t.mock.method(User, 'findById', async () => user)
   t.mock.method(User, 'exists', async () => false)

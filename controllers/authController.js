@@ -16,6 +16,8 @@ function publicUser(user) {
   if (user.role === 'department_head') payload.managedDepartmentId = user.managedDepartment?.toString() || null
   // O‘qituvchiga biriktirilgan fanlar (hisob yaratishda tanlanadi).
   if (['teacher', 'department_head'].includes(user.role)) {
+    payload.academicPosition = user.academicPosition ?? null
+    payload.employmentShare = user.employmentShare ?? null
     payload.subjectIds = (user.subjects || []).map((subjectId) => subjectId.toString())
     payload.directionIds = (user.directions || []).map((directionId) => directionId.toString())
   }
@@ -31,7 +33,7 @@ async function login(req, res) {
     return res.status(400).json({ message: 'Email va parolni kiriting.' })
   }
 
-  const user = await User.findOne({ email }).select('+password').populate('group', 'name')
+  const user = await User.findOne({ email }).select('+password').populate('group', 'name year educationForm admissionYear')
   if (!user || !user.isActive || !(await bcrypt.compare(password, user.password))) {
     return res.status(401).json({ message: 'Email yoki parol noto‘g‘ri.' })
   }
@@ -58,7 +60,7 @@ async function telegramWebAppLogin(req, res) {
   const user = await User.findOne({
     telegramId: String(telegramUser.id),
     isActive: true,
-  }).populate('group', 'name')
+  }).populate('group', 'name year educationForm admissionYear')
   if (!user) {
     return res.status(403).json({ message: 'Avval OXU profilingizdan Telegram botni ulang.' })
   }

@@ -18,7 +18,7 @@ function authMiddleware(optional = false) {
       if (optional) return next()
       return res.status(401).json({ message: 'Sessiya yaroqsiz yoki muddati tugagan.' })
     }
-    const user = await User.findById(payload.sub).populate('group', 'name')
+    const user = await User.findById(payload.sub).populate('group', 'name year educationForm admissionYear')
     if (!user || !user.isActive || (payload.ver || 0) !== (user.tokenVersion || 0)) {
       if (optional) return next()
       return res.status(401).json({ message: 'Hisob faol emas yoki topilmadi.' })

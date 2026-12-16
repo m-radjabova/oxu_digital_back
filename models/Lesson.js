@@ -12,6 +12,7 @@ const lessonSchema = new mongoose.Schema(
     status: { type: String, enum: ['planned', 'completed', 'cancelled'], default: 'planned' },
     subject: { type: mongoose.Schema.Types.ObjectId, ref: 'Subject', required: true },
     teacher: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    substitution: { originalTeacher: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }, reason: { type: String, trim: true, maxlength: 1000 }, assignedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }, assignedAt: Date },
     roomId: { type: mongoose.Schema.Types.ObjectId, ref: 'Room', default: null },
     dayOfWeek: { type: Number, required: true, min: 1, max: 6 },
     period: { type: Number, required: true, min: 1, max: 8 },

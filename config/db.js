@@ -34,6 +34,7 @@ async function connectDatabase() {
     minPoolSize: 0,
   })
   console.log('Connected to MongoDB')
+  await require('../services/academicPositions').ensureCatalog()
 
   // Old installations enforced a globally unique subject name and code.
   // Replace only those two legacy indexes; existing subject IDs remain untouched.
@@ -46,6 +47,9 @@ async function connectDatabase() {
   await Subject.createIndexes()
   await require('../models/Notification').createIndexes()
   await require('../models/NbTopic').createIndexes()
+  await require('../models/TeacherMonthlyBonus').createIndexes()
+  await require('../models/SalarySnapshot').createIndexes()
+  await require('../models/TeacherPenalty').createIndexes()
 
   const { weekStart, modifiedCount } = await ensureLessonWeeks(Lesson)
   if (modifiedCount) {

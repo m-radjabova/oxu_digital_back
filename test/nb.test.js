@@ -154,3 +154,42 @@ test('only the assigned resource owner can delete a resource', async t => {
   assert.equal((await call('/resources/:id', req)).status, 204)
   assert.equal(remove.mock.calls.length, 1)
 })
+
+test('topic and PDF are written in one transaction with matching topic metadata', async t => {
+  const mongoose = require('mongoose')
+  const Resource = require('../models/NbResource')
+  const { PDFDocument } = require('pdf-lib')
+  mockScope(t)
+  t.mock.method(Subject, 'findById', () => ({ select: () => ({ lean: async () => ({ direction, code: 'AT1204', hours: { lecture: 2 } }) }) }))
+  t.mock.method(Assignment, 'exists', async () => true)
+  t.mock.method(Topic, 'find', () => ({ select: () => ({ lean: async () => [] }) }))
+  let ended = false; let topic; let resource
+  const session = { withTransaction: async fn => fn(), endSession: async () => { ended = true } }
+  t.mock.method(mongoose, 'startSession', async () => session)
+  t.mock.method(Topic, 'create', async (items, options) => { assert.equal(options.session, session); topic = { ...items[0], _id: topicId }; return [topic] })
+  t.mock.method(Resource, 'create', async (items, options) => { assert.equal(options.session, session); resource = items[0]; return [resource] })
+  const pdf = await PDFDocument.create(); pdf.addPage()
+  const result = await call('/topics', { user: { role: 'teacher', _id: teacher, directions: [direction] }, body: { subjectId: subject, name: 'Mavzu', lessonType: 'lecture', resource: { title: 'Dars PDF', pdf: Buffer.from(await pdf.save()).toString('base64') } } })
+  assert.equal(result.status, 201); assert.equal(resource.topicRef, topicId); assert.equal(resource.topic, topic.name); assert.equal(resource.topicCode, topic.code); assert.equal(ended, true)
+})
+test('invalid PDF is rejected before creating a topic', async t => {
+  const create = t.mock.method(Topic, 'create', async () => { throw Error('must not create') })
+  const result = await call('/topics', { user: { role: 'teacher', _id: teacher, directions: [direction] }, body: { subjectId: subject, name: 'Mavzu', lessonType: 'lecture', resource: { title: 'Material', pdf: Buffer.from('not a PDF').toString('base64') } } })
+  assert.equal(result.status, 400); assert.equal(create.mock.calls.length, 0)
+})
+test('failed resource write aborts transaction and closes session', async t => {
+  const mongoose = require('mongoose')
+  const Resource = require('../models/NbResource')
+  const { PDFDocument } = require('pdf-lib')
+  mockScope(t)
+  t.mock.method(Subject, 'findById', () => ({ select: () => ({ lean: async () => ({ direction, code: 'AT1204', hours: { lecture: 2 } }) }) }))
+  t.mock.method(Assignment, 'exists', async () => true)
+  t.mock.method(Topic, 'find', () => ({ select: () => ({ lean: async () => [] }) }))
+  let aborted = false; let ended = false
+  t.mock.method(mongoose, 'startSession', async () => ({ async withTransaction(fn) { try { await fn() } catch (error) { aborted = true; throw error } }, async endSession() { ended = true } }))
+  t.mock.method(Topic, 'create', async items => [{ ...items[0], _id: topicId }])
+  t.mock.method(Resource, 'create', async () => { throw new Error('write failed') })
+  const pdf = await PDFDocument.create(); pdf.addPage()
+  await assert.rejects(call('/topics', { user: { role: 'teacher', _id: teacher, directions: [direction] }, body: { subjectId: subject, name: 'Mavzu', lessonType: 'lecture', resource: { title: 'Material', pdf: Buffer.from(await pdf.save()).toString('base64') } } }), /write failed/)
+  assert.equal(aborted, true); assert.equal(ended, true)
+})

@@ -1,0 +1,63 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const { substituteLesson } = require('../controllers/lessonController')
+const Lesson = require('../models/Lesson')
+const User = require('../models/User')
+const Availability = require('../models/TeacherAvailability')
+const Attendance = require('../models/Attendance')
+const mongoose = require('mongoose')
+const Catalog = require('../models/AcademicPositionCatalog')
+const CalendarEvent = require('../models/CalendarEvent')
+const router = require('../routes/lessonRoutes')
+const id = '507f1f77bcf86cd799439011', teacher = '507f1f77bcf86cd799439012', other = '507f1f77bcf86cd799439013', subject = '507f1f77bcf86cd799439014'
+const call = req => new Promise((resolve, reject) => substituteLesson(req, { code: 200, status(n) { this.code = n; return this }, json(data) { resolve({ code: this.code, data }) } }).catch(reject))
+const request = () => ({ params: { id }, body: { teacherId: other, reason: 'Kasallik' }, user: { _id: teacher }, app: { locals: {} } })
+test('only an administrator can assign substitution', () => {
+  const auth = router.stack.find(layer => layer.route?.path === '/:id/substitution').route.stack[0].handle
+  for (const role of ['teacher', 'student', 'department_head']) { let code; auth({ user: { role } }, { status(n) { code = n; return this }, json() {} }, () => assert.fail()); assert.equal(code, 403) }
+})
+test('rejects missing reason before accessing the database', async () => { const req = request(); req.body.reason = ' '; assert.equal((await call(req)).code, 400) })
+test('rejects an unavailable substitute without changing a lesson', async t => {
+  t.mock.method(Lesson, 'findById', () => ({ lean: async () => ({ _id: id, teacher, subject, status: 'planned', weekStart: '2099-12-07', dayOfWeek: 1, period: 1 }) }))
+  t.mock.method(User, 'findById', () => ({ select: () => ({ lean: async () => ({ role: 'teacher', isActive: true, subjects: [subject] }) }) }))
+  t.mock.method(Lesson, 'exists', async () => true)
+  t.mock.method(Availability, 'exists', async () => false)
+  t.mock.method(Attendance, 'exists', async () => false)
+  const write = t.mock.method(Lesson, 'findOneAndUpdate', async () => null)
+  assert.equal((await call(request())).code, 409); assert.equal(write.mock.calls.length, 0)
+})
+test('records original teacher and reason and transfers the selected lesson', async t => {
+  t.mock.method(mongoose, 'startSession', async () => ({ withTransaction: async fn => fn(), endSession: async () => {} }))
+  t.mock.method(Catalog, 'findOneAndUpdate', async () => ({}))
+  t.mock.method(CalendarEvent, 'exists', () => ({ session: async () => null }))
+  let reads = 0; const lesson = { _id: id, teacher, subject, groups: [], status: 'planned', weekStart: '2099-12-07', dayOfWeek: 1, period: 1 }
+  const chain = { populate() { return this }, then(resolve) { return Promise.resolve({ ...lesson, teacher: { _id: other } }).then(resolve) } }
+  t.mock.method(Lesson, 'findById', () => ++reads === 1 ? { lean: async () => lesson } : chain)
+  t.mock.method(User, 'findById', () => ({ select: () => ({ lean: async () => ({ role: 'teacher', isActive: true, subjects: [subject] }) }) }))
+  t.mock.method(Lesson, 'exists', async () => false)
+  t.mock.method(Availability, 'exists', async () => false)
+  t.mock.method(Attendance, 'exists', async () => false)
+  let update
+  t.mock.method(Lesson, 'findOneAndUpdate', async (_filter, value) => { update = value; return { _id: id } })
+  const result = await call(request())
+  assert.equal(result.code, 200)
+  assert.equal(update.$set.teacher, other)
+  assert.equal(update.$set.substitution.originalTeacher, teacher)
+  assert.equal(update.$set.substitution.reason, 'Kasallik')
+})
+test('a substitute with a calendar event cannot be assigned to that period', async t => {
+  const lesson = { _id: id, teacher, subject, status: 'planned', weekStart: '2099-12-07', dayOfWeek: 1, period: 2 }
+  t.mock.method(Lesson, 'findById', () => ({ lean: async () => lesson }))
+  t.mock.method(User, 'findById', () => ({ select: () => ({ lean: async () => ({ role: 'teacher', isActive: true, subjects: [subject] }) }) }))
+  t.mock.method(Lesson, 'exists', async () => false)
+  t.mock.method(Availability, 'exists', async () => false)
+  t.mock.method(Attendance, 'exists', async () => false)
+  t.mock.method(mongoose, 'startSession', async () => ({ withTransaction: async fn => fn(), endSession: async () => {} }))
+  t.mock.method(Catalog, 'findOneAndUpdate', async () => ({}))
+  t.mock.method(CalendarEvent, 'exists', filter => ({ session: async () => { assert.equal(filter.owner, other); assert.equal(filter.period, 2); return { _id: id } } }))
+  const write = t.mock.method(Lesson, 'findOneAndUpdate', async () => null)
+  const result = await call(request())
+  assert.equal(result.code, 409)
+  assert.match(result.data.message, /tadbiri/)
+  assert.equal(write.mock.calls.length, 0)
+})

@@ -1,6 +1,7 @@
 const mongoose = require('mongoose')
 const Lesson = require('../models/Lesson')
 const TeacherAvailability = require('../models/TeacherAvailability')
+const CalendarEvent = require('../models/CalendarEvent')
 const { getWeekStart, addDays } = require('../utils/week')
 const { isPastAvailability } = require('../utils/availabilityTime')
 const { emitRealtime } = require('../utils/realtimeEvents')
@@ -52,7 +53,18 @@ async function listTeacherAvailability(req, res) {
     .sort({ dayOfWeek: 1, period: 1 })
     .populate('teacher', 'name email')
     .lean()
-  res.json(slots.map(publicAvailability))
+  const results = slots.map(publicAvailability)
+  if (req.user.role === 'admin') {
+    const eventFilter = { period: { $gte: 1, $lte: 8 }, ...(filter.teacher ? { owner: filter.teacher } : {}), ...(filter.weekStart ? { date: { $gte: filter.weekStart, $lte: addDays(filter.weekStart, 5) } } : {}) }
+    const events = await CalendarEvent.find(eventFilter).select('owner date period').populate('owner', 'name email').lean()
+    for (const event of events) if (event.owner) {
+      const weekStart = getWeekStart(event.date)
+      if (!weekStart) continue
+      const dayOfWeek = Math.round((Date.parse(`${event.date}T00:00:00Z`) - Date.parse(`${weekStart}T00:00:00Z`)) / 86400000) + 1
+      if (dayOfWeek <= 6) results.push({ id: String(event._id), teacher: { id: String(event.owner._id), name: event.owner.name, email: event.owner.email }, weekStart, dayOfWeek, period: event.period, kind: 'event' })
+    }
+  }
+  res.json(results)
 }
 
 async function createTeacherAvailability(req, res) {

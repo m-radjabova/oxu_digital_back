@@ -54,7 +54,7 @@ function createRealtimeServer(server, allowedOrigins) {
   io.on('connection', (socket) => {
     const { id, role, groupId, expiresAt } = socket.data.user
     socket.join(`user:${id}`)
-    if (role === 'admin') socket.join('role:admin')
+    socket.join(`role:${role}`)
     if (role === 'student' && groupId) socket.join(`group:${groupId}`)
 
     if (expiresAt) {

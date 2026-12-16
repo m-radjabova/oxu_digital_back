@@ -94,3 +94,11 @@ Deploydan keyin `/health` javobi, administrator login, frontend so‘rovlari va 
 Rasmiy hujjatlar: https://render.com/docs/deploy-node-express-app va https://render.com/docs/web-services.
 
 Production frontend: `https://oxu-digital.vercel.app`. Render Environment uchun `FRONTEND_URL=https://oxu-digital.vercel.app` va `TELEGRAM_WEB_APP_URL=https://oxu-digital.vercel.app`. Mavjud Render xizmatida bu qiymatlarni Environment bo‘limida yangilab, qayta deploy qiling.
+
+### O‘qituvchi turlari va yillik me’yor
+
+`GET /academic-positions` autentifikatsiyadan o‘tgan admin, o‘qituvchi, kafedra mudiri va ilmiy bo‘lim uchun tariflarni qaytaradi. `POST /academic-positions` va `PUT /academic-positions/:value` faqat admin uchun: `{ value, label, salary, hours, tariffShare }`. `tariffShare` tarif hissasi (0.01 yoki undan katta, 2 kasrgacha; kiritilmasa 1); `salary` va `hours` shu hissaga mos oylik va **yillik akademik soat**. Kod yaratilgach o‘zgarmaydi. Dastlabki olti tur baza ulanishida mavjud yozuvlarni o‘zgartirmasdan yaratiladi.
+
+Yillik me’yor = `hours × employmentShare / tariffShare` (2 kasrgacha). O‘quv yili 1-sentabrdan 31-avgustgacha, darsning haqiqiy sanasi bo‘yicha hisoblanadi; birlashtirilgan ma’ruza bir marta, bekor qilingan dars nol marta sanaladi. Yangi dars va tahrirlar MongoDB tranzaksiyasida yillik limit bilan tekshiriladi. Hisob hissasi/lavozimi yoki tarif o‘zgarganda hozirgi va kelgusi yillar rejasidan past me’yor rad etiladi. Birgalikdagi yozuvlar katalog hujjati orqali ketma-ketlashtiriladi; MongoDB tranzaksiyalarni qo‘llashi kerak (Atlas yoki replica set).
+
+`GET /lessons/my-workload` va uning Excel eksporti yillik me’yor, jadvalga kiritilgan, o‘tilgan, rejalashtirilmagan va ortiqcha soatlarni qaytaradi. Yetishmayotgan reja to‘liq bajarilgan deb ko‘rsatilmaydi. Jadval yil davomida bosqichma-bosqich to‘ldiriladi. Tarixiy tarif versiyalari saqlanmaydi: oldingi davrlar ham joriy lavozim, hissa va tarif bilan ko‘rsatiladi.

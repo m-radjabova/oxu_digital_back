@@ -84,9 +84,16 @@ router.delete('/assignments/:id', allowRoles('department_head'), asyncHandler(as
   if (!result.deletedCount) return res.status(404).json({ message: 'Biriktirish topilmadi.' })
   res.status(204).end()
 }))
-router.post('/topics', allowRoles('teacher'), asyncHandler(async (req, res) => {
-  const { subjectId, name, lessonType } = req.body || {}
+router.post('/topics', allowRoles('teacher'), express.json({ limit: '8mb' }), asyncHandler(async (req, res) => {
+  const { subjectId, name, lessonType, resource } = req.body || {}
   if (!id(subjectId) || typeof name !== 'string' || !name.trim() || name.trim().length > 300 || !['lecture', 'practice', 'lab'].includes(lessonType)) return res.status(400).json({ message: 'Fan, mavzu nomi va mashg‘ulot turini to‘g‘ri kiriting.' })
+  let bytes
+  if (resource !== undefined) {
+    if (!resource || typeof resource !== 'object' || typeof resource.title !== 'string' || !resource.title.trim() || resource.title.trim().length > 200 || typeof resource.pdf !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(resource.pdf) || resource.pdf.length > 7 * 1024 * 1024) return res.status(400).json({ message: 'Resurs nomi va 5 MB gacha PDF fayl kiriting.' })
+    bytes = Buffer.from(resource.pdf, 'base64')
+    if (bytes.length > 5 * 1024 * 1024 || bytes.subarray(0, 5).toString() !== '%PDF-') return res.status(400).json({ message: 'Faqat 5 MB gacha PDF fayl yuklang.' })
+    try { const doc = await PDFDocument.load(bytes, { updateMetadata: false, throwOnInvalidObject: true }); if (!doc.getPageCount()) throw new Error() } catch { return res.status(400).json({ message: 'PDF faylni o‘qib bo‘lmadi.' }) }
+  }
   const s = await scope(req.user)
   const subject = await Subject.findById(subjectId).select('direction hours code').lean()
   const direction = s.directions.find(d => String(d._id) === String(subject?.direction))
@@ -99,8 +106,20 @@ router.post('/topics', allowRoles('teacher'), asyncHandler(async (req, res) => {
     while (used.has(slot) && slot <= limit) slot++
     if (slot > limit) return res.status(409).json({ message: 'Bu mashg‘ulot turi uchun mavzular limiti to‘lgan.' })
     try {
-      const topic = await Topic.create({ department: direction.department, subject: subjectId, teacher: req.user._id, name: name.trim(), lessonType, slot, code: createTopicCode(subject.code) })
-      return res.status(201).json({ id: String(topic._id), code: topic.code })
+      const topicData = { department: direction.department, subject: subjectId, teacher: req.user._id, name: name.trim(), lessonType, slot, code: createTopicCode(subject.code) }
+      if (!resource) {
+        const topic = await Topic.create(topicData)
+        return res.status(201).json({ id: String(topic._id), code: topic.code })
+      }
+      const session = await mongoose.startSession()
+      let topic
+      try {
+        await session.withTransaction(async () => {
+          ;[topic] = await Topic.create([topicData], { session })
+          await Resource.create([{ department: direction.department, subject: subjectId, teacher: req.user._id, title: resource.title.trim(), topicRef: topic._id, topic: topic.name, lessonType: topic.lessonType, topicCode: topic.code, pdf: bytes }], { session })
+        })
+      } finally { await session.endSession() }
+      return res.status(201).json({ id: String(topic._id), code: topic.code, message: 'Mavzu va resurs qo‘shildi.' })
     } catch (error) { if (error.code !== 11000 || attempt === 99) throw error }
   }
 }))

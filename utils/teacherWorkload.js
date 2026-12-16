@@ -11,7 +11,7 @@ function totals(items) {
   return value
 }
 function buildWorkload({ lessons, year, semester, search = '', studentCounts = {} }) {
-  const yearLessons = lessons.filter((item) => academicPeriod(addDays(item.weekStart, item.dayOfWeek - 1)).year === year)
+  const yearLessons = lessons.filter((item) => item.status !== 'cancelled' && academicPeriod(addDays(item.weekStart, item.dayOfWeek - 1)).year === year)
   const selected = yearLessons.filter((item) => semester === 'all' || academicPeriod(addDays(item.weekStart, item.dayOfWeek - 1)).semester === semester)
   const map = new Map()
   for (const lesson of selected) {
@@ -25,6 +25,6 @@ function buildWorkload({ lessons, year, semester, search = '', studentCounts = {
   }
   const needle = search.trim().toLocaleLowerCase()
   const rows = [...map.values()].filter((row) => `${row.subject} ${row.code} ${row.groups.join(' ')}`.toLocaleLowerCase().includes(needle)).sort((a, b) => a.subject.localeCompare(b.subject, 'uz') || a.groups.join().localeCompare(b.groups.join(), 'uz'))
-  return { rows, totals: totals(selected), annual: totals(yearLessons) }
+  return { rows, totals: totals(selected), annual: { ...totals(yearLessons), completed: totals(yearLessons.filter(item => item.status === 'completed' || item.attendanceRecorded)).total } }
 }
 module.exports = { academicPeriod, currentAcademicYear, buildWorkload }

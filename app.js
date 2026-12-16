@@ -47,7 +47,7 @@ app.use(cors({
   maxAge: 86400,
 }))
 app.use(require('./middleware/csrfOrigin')(allowedOrigins))
-app.use((req, res, next) => (req.path === '/articles' && req.method === 'POST') || (req.path === '/nb/resources' && req.method === 'POST') || (req.path.startsWith('/open-lessons/') && req.path.endsWith('/report') && req.method === 'POST') ? next() : express.json({ limit: '20kb' })(req, res, next))
+app.use((req, res, next) => (req.path === '/articles' && req.method === 'POST') || (['/nb/resources', '/nb/topics'].includes(req.path) && req.method === 'POST') || (req.path.startsWith('/open-lessons/') && req.path.endsWith('/report') && req.method === 'POST') ? next() : express.json({ limit: '20kb' })(req, res, next))
 
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok' })
@@ -65,6 +65,7 @@ app.use(['/articles', '/research', '/users', '/academic-structure'], (req, res, 
 app.use('/open-lessons', express.json({ limit: '8mb' }), require('./routes/openLessonRoutes'))
 app.use('/mentorship', require('./routes/mentorshipRoutes'))
 app.use('/workspace', require('./routes/workspaceRoutes'))
+app.use('/research/social-submissions', require('./routes/socialSubmissionRoutes'))
 app.use('/research', require('./routes/researchRoutes'))
 app.use('/department-head', require('./routes/departmentHeadRoutes'))
 app.use('/nb', require('./routes/nbRoutes'))
@@ -73,6 +74,7 @@ app.use('/auth', authRoutes)
 app.use('/academic-structure', academicStructureRoutes)
 app.use('/attendance', attendanceRoutes)
 app.use('/users', userRoutes)
+app.use('/academic-positions', require('./routes/academicPositionRoutes'))
 app.use('/groups', groupRoutes)
 app.use('/subjects', subjectRoutes)
 app.use('/lessons', lessonRoutes)
